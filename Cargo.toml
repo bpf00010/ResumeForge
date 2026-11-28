@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/forge-core",
+    "src-tauri",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+authors = ["Brenden Furlong"]
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+async-trait = "0.1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rusqlite = { version = "0.39", features = ["bundled", "backup"] }
+rusqlite_migration = "2"
+regex = "1"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4"] }
+keyring = { version = "3", features = ["windows-native"] }
+typst = "0.15.0"
+typst-pdf = "0.15.0"
+typst-layout = "0.15.0"
+typst-assets = { version = "0.15.0", features = ["fonts"] }
+lopdf = "0.42"
+zip = "2"
+tempfile = "3"
+directories = "6"

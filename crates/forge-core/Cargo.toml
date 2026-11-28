@@ -1,0 +1,32 @@
+[package]
+name = "forge-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "UI-agnostic domain engine for ResumeForge: Vault, SQLite, LLM adapters, 5-layer zero-hallucination verifier, MatchScore, and in-process Typst PDF compiler."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+async-trait.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+rusqlite_migration.workspace = true
+regex.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+keyring.workspace = true
+typst.workspace = true
+typst-pdf.workspace = true
+typst-layout.workspace = true
+typst-assets.workspace = true
+lopdf.workspace = true
+zip.workspace = true
+directories.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]

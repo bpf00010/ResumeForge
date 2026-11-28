@@ -1,0 +1,40 @@
+# Rust / Tauri build & generated directories
+target/
+src-tauri/target/
+src-tauri/gen/
+dist-release/
+
+# Node / Vite artifacts
+node_modules/
+ui/node_modules/
+ui/dist/
+dist/
+
+# Cloned reference repositories
+Reference/
+_references/
+
+# Local user data, databases, artifacts & backups
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.zip
+*.pdf
+*.docx
+.env
+.env.*
+master_resume.yaml
+user_bio.md
+vault/
+history/
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/*
+!.vscode/extensions.json
