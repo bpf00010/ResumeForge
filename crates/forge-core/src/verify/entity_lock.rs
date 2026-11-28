@@ -111,23 +111,33 @@ pub struct VerifiedBullet {
     pub primary_source_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct VerifiedExperience {
     pub id: String,
     pub company: String,
     pub title: String,
     pub location: Option<String>,
+    #[serde(default)]
+    pub employment_type: Option<String>,
     pub start_date: String,
     pub end_date: Option<String>,
+    #[serde(default)]
+    pub is_current: bool,
     pub bullets: Vec<VerifiedBullet>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct VerifiedProject {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub subtitle_or_role: Option<String>,
     pub url: Option<String>,
     pub technologies: Vec<String>,
+    #[serde(default)]
+    pub start_date: Option<String>,
+    #[serde(default)]
+    pub end_date: Option<String>,
     pub bullets: Vec<VerifiedBullet>,
 }
 
@@ -138,7 +148,7 @@ pub struct VerifiedSkillCategory {
 }
 
 /// Assembled resume with immutable entities injected strictly from `MasterResume`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct VerifiedResume {
     pub basics: crate::vault::Basics,
     pub headline: Option<String>,
@@ -148,6 +158,14 @@ pub struct VerifiedResume {
     pub education: Vec<crate::vault::EducationEntry>,
     pub certifications: Vec<crate::vault::CertificationEntry>,
     pub skills: Vec<VerifiedSkillCategory>,
+    #[serde(default)]
+    pub awards: Vec<crate::vault::AwardEntry>,
+    #[serde(default)]
+    pub leadership_and_volunteer: Vec<crate::vault::VolunteerEntry>,
+    #[serde(default)]
+    pub publications: Vec<crate::vault::PublicationEntry>,
+    #[serde(default)]
+    pub languages: Vec<crate::vault::LanguageEntry>,
     pub compact: bool,
 }
 

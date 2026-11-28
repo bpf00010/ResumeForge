@@ -50,7 +50,7 @@ interface WorkspaceViewProps {
   reopenSeed: ReopenSeed | null;
   referenceDocs: ReferenceDoc[];
   onVaultRefresh: () => Promise<void>;
-  onDraftImportedToVault: (yaml: string) => void;
+  onStartAiVaultWizard: () => void;
   onOpenSettings: () => void;
   onStatus: (busy: boolean, text: string) => void;
 }
@@ -72,7 +72,7 @@ export function WorkspaceView({
   reopenSeed,
   referenceDocs,
   onVaultRefresh,
-  onDraftImportedToVault,
+  onStartAiVaultWizard,
   onOpenSettings,
   onStatus,
 }: WorkspaceViewProps) {
@@ -373,7 +373,7 @@ export function WorkspaceView({
         {vaultEmpty && (
           <OnboardingBar
             onVaultUpdated={onVaultRefresh}
-            onDraftImported={onDraftImportedToVault}
+            onStartAiWizard={onStartAiVaultWizard}
             onStatus={onStatus}
           />
         )}

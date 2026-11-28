@@ -196,8 +196,10 @@ pub fn verify_and_assemble(
             company: master_exp.company.clone(),
             title: master_exp.title.clone(),
             location: master_exp.location.clone(),
+            employment_type: master_exp.employment_type.clone(),
             start_date: master_exp.start_date.clone(),
             end_date: master_exp.end_date.clone(),
+            is_current: master_exp.is_current,
             bullets: verified_bullets,
         });
     }
@@ -280,12 +282,15 @@ pub fn verify_and_assemble(
         verified_projects.push(VerifiedProject {
             id: master_proj.id.clone(),
             name: master_proj.name.clone(),
+            subtitle_or_role: master_proj.subtitle_or_role.clone(),
             url: master_proj.url.clone(),
             technologies: if verified_tech.is_empty() && sel.technologies.is_empty() {
                 master_proj.technologies.clone()
             } else {
                 verified_tech
             },
+            start_date: master_proj.start_date.clone(),
+            end_date: master_proj.end_date.clone(),
             bullets: verified_bullets,
         });
     }
@@ -406,6 +411,10 @@ pub fn verify_and_assemble(
         education: verified_education,
         certifications: verified_certs,
         skills: verified_skills,
+        awards: ctx.master_resume.awards.clone(),
+        leadership_and_volunteer: ctx.master_resume.leadership_and_volunteer.clone(),
+        publications: ctx.master_resume.publications.clone(),
+        languages: ctx.master_resume.languages.clone(),
         compact: false,
     };
 

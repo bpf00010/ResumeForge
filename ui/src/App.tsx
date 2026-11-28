@@ -101,7 +101,7 @@ export function App() {
   const [autoSelectedNote, setAutoSelectedNote] = useState<string | null>(null);
 
   const [vault, setVault] = useState<VaultSnapshot | null>(null);
-  const [pendingDraftYaml, setPendingDraftYaml] = useState<string | null>(null);
+  const [openAiWizardNonce, setOpenAiWizardNonce] = useState(0);
   const [reopenSeed, setReopenSeed] = useState<ReopenSeed | null>(null);
 
   const [appVersion, setAppVersion] = useState("");
@@ -306,8 +306,8 @@ export function App() {
               reopenSeed={reopenSeed}
               referenceDocs={vault?.reference_docs ?? []}
               onVaultRefresh={refreshVault}
-              onDraftImportedToVault={(yaml) => {
-                setPendingDraftYaml(yaml);
+              onStartAiVaultWizard={() => {
+                setOpenAiWizardNonce((n) => n + 1);
                 setNav("vault");
               }}
               onOpenSettings={() => setNav("settings")}
@@ -317,8 +317,10 @@ export function App() {
           {nav === "vault" && (
             <VaultView
               vault={vault}
-              pendingDraftYaml={pendingDraftYaml}
-              onClearPendingDraft={() => setPendingDraftYaml(null)}
+              settings={settingsState.settings}
+              scanResult={scanResult}
+              activeProvider={workspaceProvider}
+              openAiWizardNonce={openAiWizardNonce}
               onRefresh={refreshVault}
               onStatus={handleStatus}
             />

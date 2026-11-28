@@ -1,47 +1,19 @@
 import { useState } from "react";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import {
-  formatAppError,
-  vaultImportMasterResumeDraft,
-  vaultLoadSampleEngineeringVault,
-} from "../api/tauri";
+import { formatAppError, vaultLoadSampleEngineeringVault } from "../api/tauri";
 
 interface OnboardingBarProps {
   onVaultUpdated: () => Promise<void>;
-  onDraftImported?: (yaml: string) => void;
+  onStartAiWizard: () => void;
   onStatus: (busy: boolean, text: string) => void;
 }
 
 export function OnboardingBar({
   onVaultUpdated,
-  onDraftImported,
+  onStartAiWizard,
   onStatus,
 }: OnboardingBarProps) {
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const handleImportResume = async () => {
-    setErrorMsg(null);
-    const selected = await openDialog({
-      multiple: false,
-      filters: [{ name: "Resume", extensions: ["pdf", "docx", "txt", "md"] }],
-    });
-    if (!selected || typeof selected !== "string") return;
-    setBusy(true);
-    onStatus(true, "Extracting resume text into draft YAML...");
-    try {
-      const res = await vaultImportMasterResumeDraft(selected, true);
-      if (onDraftImported) {
-        onDraftImported(res.yaml);
-      }
-      onStatus(false, "Draft YAML ready for review");
-    } catch (e) {
-      setErrorMsg(formatAppError(e));
-      onStatus(false, "Import failed");
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const handleLoadSample = async () => {
     setErrorMsg(null);
@@ -76,14 +48,14 @@ export function OnboardingBar({
             No Master Resume Found in Vault
           </div>
           <div className="muted" style={{ fontSize: 12 }}>
-            Import your existing resume (.pdf, .docx, .txt) to draft master_resume.yaml, or load the sample engineering vault.
+            Feed your existing resume (.pdf, .docx, or pasted text) to the AI Vault Builder, or load the sample engineering vault.
           </div>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
-          <button type="button" className="btn btn-sm" disabled={busy} onClick={handleImportResume}>
-            Import Existing Resume (.pdf / .docx / .txt)
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={onStartAiWizard}>
+            Setup Vault with AI
           </button>
-          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={handleLoadSample}>
+          <button type="button" className="btn btn-sm" disabled={busy} onClick={handleLoadSample}>
             Load Sample Engineering Vault
           </button>
         </div>

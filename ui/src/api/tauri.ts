@@ -22,6 +22,8 @@ import type {
   ResumeReviewResult,
   SamplePdfPreviewResult,
   UserBio,
+  VaultClarificationAnswer,
+  VaultExtractionDraft,
   VaultSnapshot,
   VerifiedCoverLetter,
   VerifiedResume,
@@ -79,6 +81,23 @@ export const vaultImportReferenceFile = (filePath: string, title?: string | null
   invoke<ReferenceDoc>("vault_import_reference_file", { filePath, title: title ?? null });
 export const vaultImportMasterResumeDraft = (textOrPath: string, isFilePath: boolean) =>
   invoke<DraftImportResult>("vault_import_master_resume_draft", { textOrPath, isFilePath });
+export const vaultAiExtract = (input: {
+  provider: ProviderId;
+  model: string;
+  text_or_path: string;
+  is_file_path: boolean;
+  extra_notes?: string | null;
+  merge_with_existing: boolean;
+}) => invoke<VaultExtractionDraft>("vault_ai_extract", { input });
+export const vaultAiFinalize = (input: {
+  provider: ProviderId;
+  model: string;
+  draft_resume: MasterResume;
+  draft_bio_markdown: string;
+  answers: VaultClarificationAnswer[];
+}) => invoke<VaultSnapshot>("vault_ai_finalize", { input });
+export const vaultPreviewMasterPdf = (resume?: MasterResume | null) =>
+  invoke<SamplePdfPreviewResult>("vault_preview_master_pdf", { resume: resume ?? null });
 export const exportVaultBackup = (destZipPath: string) =>
   invoke<BackupSummary>("export_vault_backup_cmd", { destZipPath });
 export const importVaultBackup = (srcZipPath: string) =>

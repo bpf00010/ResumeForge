@@ -1,16 +1,16 @@
-// ResumeForge classic ATS-friendly resume template (modeled after rendercv classic / ferrocv)
-// Uses bundled Libertinus Serif from typst-assets for deterministic offline rendering.
+// ResumeForge classic ATS-friendly resume template
+// Operates strictly on display-only RenderResume JSON (plain strings only — zero provenance structs).
 
 #let data = json("/resume.json")
 
 #let opt(d, k) = if type(d) == dictionary and k in d { d.at(k) } else { none }
-#let nz(s) = if s == none or s == "" { none } else { s }
+#let nz(s) = if s == none or type(s) != str or s == "" { none } else { s }
 #let items(d, k) = {
   let v = opt(d, k)
   if v != none and type(v) == array { v } else { () }
 }
 #let join_present(parts, sep) = {
-  let kept = parts.filter(p => p != none and p != "")
+  let kept = parts.filter(p => nz(p) != none)
   if kept.len() == 0 { "" } else { kept.join(sep) }
 }
 
@@ -53,16 +53,16 @@
   grid(
     columns: (1fr, auto),
     align: (left, right),
-    if left_title != none { text(weight: "bold")[#left_title] } else { [] },
-    if right_meta != none { text(size: 9.2pt, style: "italic")[#right_meta] } else { [] },
+    if nz(left_title) != none { text(weight: "bold")[#left_title] } else { [] },
+    if nz(right_meta) != none { text(size: 9.2pt, style: "italic")[#right_meta] } else { [] },
   )
-  if sub_left != none or sub_right != none {
+  if nz(sub_left) != none or nz(sub_right) != none {
     v(1pt)
     grid(
       columns: (1fr, auto),
       align: (left, right),
-      if sub_left != none { text(size: 9.5pt, style: "italic")[#sub_left] } else { [] },
-      if sub_right != none { text(size: 9pt, fill: rgb("#444444"))[#sub_right] } else { [] },
+      if nz(sub_left) != none { text(size: 9.5pt, style: "italic")[#sub_left] } else { [] },
+      if nz(sub_right) != none { text(size: 9pt, fill: rgb("#444444"))[#sub_right] } else { [] },
     )
   }
 })
@@ -70,29 +70,19 @@
 // --- Header ---
 #let basics = opt(data, "basics")
 #if basics != none {
-  let name = nz(opt(basics, "name"))
-  if name != none {
-    align(center, text(size: 19pt, weight: "bold", fill: rgb("#111111"))[#name])
+  let full_name = nz(opt(basics, "full_name"))
+  if full_name != none {
+    align(center, text(size: 19pt, weight: "bold", fill: rgb("#111111"))[#full_name])
   }
   let headline = nz(opt(basics, "headline"))
   if headline != none {
     v(1pt)
     align(center, text(size: 10.5pt, fill: accent)[#headline])
   }
-  let contact = join_present(
-    (
-      nz(opt(basics, "location")),
-      nz(opt(basics, "email")),
-      nz(opt(basics, "phone")),
-      nz(opt(basics, "linkedin")),
-      nz(opt(basics, "github")),
-      nz(opt(basics, "website")),
-    ),
-    "  |  ",
-  )
-  if contact != "" {
+  let contact_items = items(basics, "contact_items").filter(c => nz(c) != none)
+  if contact_items.len() > 0 {
     v(2pt)
-    align(center, text(size: 9pt, fill: rgb("#333333"))[#contact])
+    align(center, text(size: 9pt, fill: rgb("#333333"))[#contact_items.join("  |  ")])
   }
 }
 
@@ -107,12 +97,14 @@
 #if experience.len() > 0 {
   section("Experience", {
     for (i, exp) in experience.enumerate() {
-      let role = nz(opt(exp, "title"))
       let company = nz(opt(exp, "company"))
-      let dates = join_present((nz(opt(exp, "start_date")), nz(opt(exp, "end_date"))), " – ")
+      let title = nz(opt(exp, "title"))
+      let emp_type = nz(opt(exp, "employment_type"))
+      let role_line = join_present((title, emp_type), " · ")
+      let dates = nz(opt(exp, "date_range"))
       let loc = nz(opt(exp, "location"))
       block(width: 100%, {
-        entry_head(company, dates, role, loc)
+        entry_head(company, dates, if role_line != "" { role_line } else { none }, loc)
         let bullets = items(exp, "bullets").filter(b => nz(b) != none)
         if bullets.len() > 0 {
           v(2pt)
@@ -130,10 +122,19 @@
   section("Projects", {
     for (i, proj) in projects.enumerate() {
       let pname = nz(opt(proj, "name"))
-      let tech = items(proj, "technologies").filter(t => nz(t) != none)
-      let right = if tech.len() > 0 { tech.join(", ") } else { nz(opt(proj, "url")) }
+      let sub = nz(opt(proj, "subtitle_or_role"))
+      let tech = nz(opt(proj, "tech_stack"))
+      let dates = nz(opt(proj, "date_range"))
+      let url = nz(opt(proj, "url"))
+      let right_top = if dates != none { dates } else { tech }
+      let sub_left = join_present((sub, if dates != none { tech } else { none }), " — ")
       block(width: 100%, {
-        entry_head(pname, right, none, none)
+        entry_head(
+          pname,
+          right_top,
+          if sub_left != "" { sub_left } else { none },
+          url,
+        )
         let bullets = items(proj, "bullets").filter(b => nz(b) != none)
         if bullets.len() > 0 {
           v(2pt)
@@ -145,38 +146,24 @@
   })
 }
 
-// --- Skills ---
-#let skills = items(data, "skills")
-#if skills.len() > 0 {
-  section("Technical Skills", {
-    for cat in skills {
-      let cname = nz(opt(cat, "category"))
-      let vals = items(cat, "items").filter(s => nz(s) != none)
-      if vals.len() > 0 {
-        if cname != none {
-          text(weight: "bold")[#cname:]
-          [ #vals.join(", ")]
-        } else {
-          [#vals.join(", ")]
-        }
-        linebreak()
-      }
-    }
-  })
-}
-
 // --- Education ---
 #let education = items(data, "education")
 #if education.len() > 0 {
   section("Education", {
     for (i, edu) in education.enumerate() {
       let inst = nz(opt(edu, "institution"))
-      let deg = join_present((nz(opt(edu, "degree")), nz(opt(edu, "field"))), " in ")
-      let dates = join_present((nz(opt(edu, "start_date")), nz(opt(edu, "end_date"))), " – ")
+      let deg = nz(opt(edu, "degree_line"))
+      let dates = nz(opt(edu, "date_range"))
+      let loc = nz(opt(edu, "location"))
       let gpa = nz(opt(edu, "gpa"))
-      let sub_right = if gpa != none { "GPA: " + gpa } else { nz(opt(edu, "location")) }
+      let honors = nz(opt(edu, "honors_line"))
+      let sub_right = join_present((if gpa != none { "GPA: " + gpa } else { none }, loc), "  ·  ")
       block(width: 100%, {
-        entry_head(inst, dates, if deg != "" { deg } else { none }, sub_right)
+        entry_head(inst, dates, deg, if sub_right != "" { sub_right } else { none })
+        if honors != none {
+          v(1pt)
+          text(size: 9.2pt, fill: rgb("#333333"))[#honors]
+        }
       })
       if i < education.len() - 1 { v(3pt) }
     }
@@ -190,16 +177,63 @@
     for cert in certs {
       let cname = nz(opt(cert, "name"))
       let issuer = nz(opt(cert, "issuer"))
-      let date = nz(opt(cert, "date"))
-      let line_left = join_present((cname, issuer), " — ")
-      if line_left != "" {
+      let code = nz(opt(cert, "credential_code"))
+      let date_disp = nz(opt(cert, "date_display"))
+      let left_part = join_present((cname, issuer, code), " — ")
+      if left_part != "" {
         grid(
           columns: (1fr, auto),
           align: (left, right),
-          [#line_left],
-          if date != none { text(size: 9pt, style: "italic")[#date] } else { [] },
+          [#left_part],
+          if date_disp != none { text(size: 9pt, style: "italic")[#date_disp] } else { [] },
         )
       }
     }
   })
+}
+
+// --- Technical Skills ---
+#let skills = items(data, "skills")
+#if skills.len() > 0 {
+  section("Technical Skills", {
+    for cat in skills {
+      let cname = nz(opt(cat, "category"))
+      let line_str = nz(opt(cat, "items_line"))
+      if line_str != none {
+        if cname != none {
+          text(weight: "bold")[#cname:]
+          [ #line_str]
+        } else {
+          [#line_str]
+        }
+        linebreak()
+      }
+    }
+  })
+}
+
+// --- Additional Optional Sections (Awards, Leadership/Volunteer, Publications, Languages) ---
+#let extras = items(data, "extra_sections")
+#for extra in extras {
+  let sec_title = nz(opt(extra, "title"))
+  let entries = items(extra, "entries")
+  if sec_title != none and entries.len() > 0 {
+    section(sec_title, {
+      for (i, item) in entries.enumerate() {
+        let etitle = nz(opt(item, "title"))
+        let esub = nz(opt(item, "subtitle"))
+        let edates = nz(opt(item, "date_range"))
+        let eloc = nz(opt(item, "location"))
+        block(width: 100%, {
+          entry_head(etitle, edates, esub, eloc)
+          let bullets = items(item, "bullets").filter(b => nz(b) != none)
+          if bullets.len() > 0 {
+            v(2pt)
+            list(..bullets.map(b => [#b]))
+          }
+        })
+        if i < entries.len() - 1 { v(3pt) }
+      }
+    })
+  }
 }

@@ -1,11 +1,23 @@
 use std::path::PathBuf;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use chrono::Utc;
+use forge_core::llm::ProviderKind;
+use forge_core::render::compile_sample_resume_pdf;
+use forge_core::vault::ai_import::{
+    VaultClarificationAnswer, VaultExtractionDraft, extract_vault_with_llm,
+    finalize_vault_with_llm,
+};
 use forge_core::vault::backup::{BackupSummary, export_vault_backup, import_vault_backup};
 use forge_core::vault::import::{extract_text_from_file, parse_draft_master_resume};
-use forge_core::vault::{MasterResume, ReferenceDoc, UserBio, sanitize_filename};
+use forge_core::vault::{
+    MasterResume, ReferenceDoc, UserBio, assign_canonical_ids, sanitize_filename,
+};
 use serde::{Deserialize, Serialize};
 use tauri::State;
+
+use crate::commands::settings::SamplePdfPreviewResult;
 
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -76,12 +88,124 @@ pub async fn vault_load_sample_engineering_vault(
 #[tauri::command]
 pub async fn vault_save_master_resume(
     state: State<'_, AppState>,
-    resume: MasterResume,
+    mut resume: MasterResume,
 ) -> AppResult<VaultSnapshot> {
     let settings = state.load_settings()?;
     let vault = state.active_vault(&settings)?;
+    assign_canonical_ids(&mut resume);
     vault.save_master_resume(&resume)?;
     vault_get_state(state).await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VaultAiExtractInput {
+    pub provider: String,
+    pub model: String,
+    pub text_or_path: String,
+    pub is_file_path: bool,
+    pub extra_notes: Option<String>,
+    #[serde(default)]
+    pub merge_with_existing: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VaultAiFinalizeInput {
+    pub provider: String,
+    pub model: String,
+    pub draft_resume: MasterResume,
+    pub draft_bio_markdown: String,
+    #[serde(default)]
+    pub answers: Vec<VaultClarificationAnswer>,
+}
+
+#[tauri::command]
+pub async fn vault_ai_extract(
+    state: State<'_, AppState>,
+    input: VaultAiExtractInput,
+) -> AppResult<VaultExtractionDraft> {
+    if input.model.trim().is_empty() {
+        return Err(AppError::Validation("Model is required for AI extraction".into()));
+    }
+    let raw = if input.is_file_path {
+        let path = PathBuf::from(&input.text_or_path);
+        if !path.is_file() {
+            return Err(AppError::Validation(format!(
+                "import file does not exist: {}",
+                input.text_or_path
+            )));
+        }
+        extract_text_from_file(&path)?
+    } else {
+        input.text_or_path
+    };
+    if raw.trim().is_empty() {
+        return Err(AppError::Validation("resume content is empty".into()));
+    }
+
+    let settings = state.load_settings()?;
+    let vault = state.active_vault(&settings)?;
+    let existing = if input.merge_with_existing && !vault.is_vault_empty() {
+        vault.load_master_resume().ok()
+    } else {
+        None
+    };
+
+    let kind = ProviderKind::parse(&input.provider)?;
+    let provider = state.build_provider(kind, None)?;
+    Ok(extract_vault_with_llm(
+        provider.as_ref(),
+        input.model.trim(),
+        &raw,
+        input.extra_notes.as_deref(),
+        existing.as_ref(),
+    )
+    .await?)
+}
+
+#[tauri::command]
+pub async fn vault_ai_finalize(
+    state: State<'_, AppState>,
+    input: VaultAiFinalizeInput,
+) -> AppResult<VaultSnapshot> {
+    let settings = state.load_settings()?;
+    let vault = state.active_vault(&settings)?;
+    let kind = ProviderKind::parse(&input.provider)?;
+    let provider = state.build_provider(kind, None)?;
+
+    let (final_resume, final_bio) = finalize_vault_with_llm(
+        provider.as_ref(),
+        input.model.trim(),
+        input.draft_resume,
+        input.draft_bio_markdown,
+        &input.answers,
+    )
+    .await?;
+
+    vault.save_master_resume(&final_resume)?;
+    vault.save_user_bio(&final_bio.raw_markdown)?;
+    vault_get_state(state).await
+}
+
+#[tauri::command]
+pub async fn vault_preview_master_pdf(
+    state: State<'_, AppState>,
+    resume: Option<MasterResume>,
+) -> AppResult<SamplePdfPreviewResult> {
+    let settings = state.load_settings()?;
+    let vault = state.active_vault(&settings)?;
+    let mut mr = match resume {
+        Some(r) => r,
+        None => vault.load_master_resume()?,
+    };
+    assign_canonical_ids(&mut mr);
+    let rendered = compile_sample_resume_pdf(&mr, &settings.pdf)?;
+    Ok(SamplePdfPreviewResult {
+        pdf_base64: BASE64_STANDARD.encode(&rendered.bytes),
+        page_count: rendered.page_count,
+        exceeds_one_page: rendered.exceeds_one_page,
+        compact_applied: rendered.compact_applied,
+        warnings: rendered.warnings,
+    })
 }
 
 #[tauri::command]

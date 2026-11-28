@@ -7,6 +7,9 @@ export type ProviderId = "openwebui" | "ollama" | "antigravity" | "openrouter";
 
 export interface Basics {
   name: string;
+  first_name?: string | null;
+  middle_name?: string | null;
+  last_name?: string | null;
   headline: string | null;
   email: string | null;
   phone: string | null;
@@ -14,6 +17,8 @@ export interface Basics {
   linkedin: string | null;
   github: string | null;
   website: string | null;
+  work_authorization?: string | null;
+  clearance?: string | null;
   summary: string | null;
 }
 
@@ -28,16 +33,21 @@ export interface ExperienceEntry {
   company: string;
   title: string;
   location: string | null;
+  employment_type?: string | null;
   start_date: string;
   end_date: string | null;
+  is_current?: boolean;
   bullets: BulletItem[];
 }
 
 export interface ProjectEntry {
   id: string;
   name: string;
+  subtitle_or_role?: string | null;
   url: string | null;
   technologies: string[];
+  start_date?: string | null;
+  end_date?: string | null;
   bullets: BulletItem[];
 }
 
@@ -50,6 +60,7 @@ export interface EducationEntry {
   start_date: string | null;
   end_date: string | null;
   gpa: string | null;
+  honors_or_coursework?: string[];
 }
 
 export interface CertificationEntry {
@@ -57,13 +68,48 @@ export interface CertificationEntry {
   name: string;
   issuer: string | null;
   date: string | null;
+  expiry_date?: string | null;
   credential_id: string | null;
+  status?: string | null;
 }
 
 export interface SkillCategory {
   id: string;
   category: string;
   items: string[];
+}
+
+export interface AwardEntry {
+  id: string;
+  title: string;
+  issuer: string | null;
+  date: string | null;
+  description: string | null;
+}
+
+export interface VolunteerEntry {
+  id: string;
+  organization: string;
+  role: string;
+  location: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  bullets: BulletItem[];
+}
+
+export interface PublicationEntry {
+  id: string;
+  title: string;
+  venue: string | null;
+  date: string | null;
+  url: string | null;
+  authors: string | null;
+}
+
+export interface LanguageEntry {
+  id: string;
+  language: string;
+  proficiency: string | null;
 }
 
 export interface MasterResume {
@@ -73,6 +119,30 @@ export interface MasterResume {
   education: EducationEntry[];
   certifications: CertificationEntry[];
   skills: SkillCategory[];
+  awards?: AwardEntry[];
+  leadership_and_volunteer?: VolunteerEntry[];
+  publications?: PublicationEntry[];
+  languages?: LanguageEntry[];
+}
+
+export interface VaultClarificationQuestion {
+  id: string;
+  field_path: string;
+  question: string;
+  context: string | null;
+}
+
+export interface VaultClarificationAnswer {
+  id: string;
+  question: string;
+  answer: string;
+  skipped: boolean;
+}
+
+export interface VaultExtractionDraft {
+  master_resume: MasterResume;
+  user_bio_markdown: string;
+  clarification_questions: VaultClarificationQuestion[];
 }
 
 export interface UserBio {

@@ -198,7 +198,7 @@ fn adversarial_entity_lock_blocks_altered_employers_titles_dates_and_injects_can
     // Canonical fields from MasterResume are ALWAYS injected
     assert_eq!(out.resume.experience[0].company, "Northstar Telemetry");
     assert_eq!(out.resume.experience[0].title, "Senior Systems Engineer");
-    assert_eq!(out.resume.experience[0].start_date, "2023-03");
+    assert_eq!(out.resume.experience[0].start_date, "Mar 2023");
     assert_eq!(
         out.resume.education[0].institution,
         "University of Texas at Austin"
