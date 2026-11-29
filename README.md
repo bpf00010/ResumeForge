@@ -1,107 +1,50 @@
 # ResumeForge
 
-Local-first Windows desktop utility in Rust, Tauri v2, and embedded Typst for grounded resume tailoring, cover letter generation, deterministic JD match scoring, and interview history cross-referencing.
+A local Windows desktop app built with Rust, Tauri v2, and Typst that tailors your resume, writes cover letters, scores job descriptions, and keeps track of everything you submit. 
 
----
+I built this to stop paying $30 to $40 a month for AI resume tools that make up fake experience and spit out generic corporate fluff. Bring your own LLM, keep your data on your own machine, and get clean 1-page PDFs in a couple of minutes.
 
-## Core Features
+## What It Does
 
-### 1. Three Grounded Workflows
-* **Mode A — Auto Generate:** Evaluates a job description against your Master Resume, User Bio, and selected Reference Documents; computes Before/After Match Scores; generates a tailored 1-page Typst Resume PDF, a concise Cover Letter (Markdown + PDF), and a word-level Diff & Provenance map.
-* **Mode B — Guided Q&A Generate:** Runs a Pass 1 gap analysis returning 3–6 concrete questions (`FACT / ESTIMATE / UNKNOWN`, never guessing), collects verified answers (with optional `Save to Reference Vault` persistence as `ref_*`), and runs Pass 2 grounded synthesis.
-* **Mode C — Resume Review & Match Score:** Audits your Master Resume against a pasted JD or standalone, returning a 4-category Match Score breakdown, bullet diagnostics with `[ADD REAL METRIC: ...]` rewrites, separated missing requirements, and Top 5 Actionable Fixes.
+### 1. Three Workflows
+* **Auto Generate:** Paste a job description and it compares it against your Master Resume, bio, and any extra reference notes you check off. It scores your fit before and after, generates a tailored 1-page PDF resume and cover letter, and shows you a diff of what changed.
+* **Guided Q&A:** Runs a quick gap check first and asks 3 to 6 direct questions about things missing from your resume (like specific metrics or tools). You can save your answers back to your vault so future runs get smarter, then it generates the final resume and cover letter.
+* **Resume Review & Match Score:** Grades your resume against a job description (or on its own). Breaks the score down across 4 categories, points out weak bullets with spots where you should add real numbers, lists missing keywords, and gives you the top 5 things to fix.
 
-### 2. 5-Layer Deterministic Anti-Hallucination Engine + Voice Linter
-Every generated resume and cover letter passes deterministic Rust verification in `crates/forge-core/src/verify/` before Typst compilation:
-1. **Immutable Entity Lock:** LLM outputs reference IDs (`exp_01`, `edu_01`, `cert_01`); Rust injects canonical employers, titles, dates, schools, degrees, and certifications strictly from `master_resume.yaml` and rejects override tampering.
-2. **Mandatory Source Provenance:** Every bullet, summary, skill item, and cover-letter paragraph must cite valid `source_ids` from the Vault, User Bio, selected Reference Docs, or Q&A session.
-3. **Numeric & Metric Integrity Gate:** Regex-extracts numbers, percentages, currency values, multipliers, and dates, normalizing formatting and requiring verbatim presence in the cited `source_ids`.
-4. **Verified Skill Allowlist Gate:** Every output skill must case-insensitively match verified Vault/Bio/Ref/Q&A text; unverified JD keywords are stripped and routed to `missing_requirements`.
-5. **Voice/Anti-Jargon Linter & Targeted Auto-Repair:** Flags corporate/AI clichés (with an allowlist exception if present in the author's own Vault/Bio), enforces <= 3 cover-letter paragraphs, tracks bullet rewrite-ratio drift, and runs at most one targeted repair pass before requiring manual override for unresolved errors.
+### 2. Code-Level Anti-Hallucination & Voice Checks
+Prompting an AI not to lie isn't enough, so every output goes through Rust checks in `crates/forge-core/src/verify/` before a PDF is ever made:
+* **Locked Facts:** The AI never writes your company names, job titles, dates, schools, degrees, or certs from scratch. It just picks IDs, and Rust pulls the real text straight from your `master_resume.yaml`.
+* **Source Tracking:** Every bullet, skill, and cover letter paragraph has to cite where it came from in your vault, bio, reference docs, or Q&A answers.
+* **Number & Metric Check:** Pulls every number, percentage, dollar amount, and date out of the generated text and checks that it actually exists in your source material.
+* **Skill Allowlist:** Skills on your resume have to match something you actually have in your vault. Missing job keywords get routed to a missing skills list instead of being sneaked onto your resume.
+* **Anti-Jargon Linter:** Catches overused AI buzzwords (unless you actually use them yourself), keeps cover letters to 3 short paragraphs max, and runs an automatic repair pass if the model messes up.
 
-### 3. 4 LLM Backends with Parallel Auto-Detect
-* **Open WebUI** (probes saved URL and ports `12000`, `8080`, `3000`; supports `/api/chat/completions` and `/openai/chat/completions`)
-* **Ollama (Direct)** (`http://127.0.0.1:11434/v1/chat/completions`, no API key required)
-* **Antigravity (`agy`)** (headless CLI subprocess wrapper with configurable binary override)
-* **OpenRouter** (`https://openrouter.ai/api/v1/chat/completions`, schema support + `response-healing`)
-* Fast/Primary model split supported across all providers, with live searchable model comboboxes and one-click connection/inference testing.
+### 3. Bring Your Own LLM (4 Backends + Auto-Detect)
+* **Open WebUI:** Auto-scans your saved URL plus ports 12000, 8080, and 3000. Supports both `/api/chat/completions` and `/openai/chat/completions`.
+* **Ollama (Direct):** Connects straight to `http://127.0.0.1:11434/v1/chat/completions` with no API key needed.
+* **Antigravity (`agy`):** Runs through the headless CLI with an option to set a custom binary path.
+* **OpenRouter:** Connects to `https://openrouter.ai/api/v1/chat/completions` with schema support and response healing.
 
-### 4. In-Process Typst PDF Compilation
-* Compiles ATS-friendly classic templates directly inside Rust via `typst`, `typst-pdf`, `typst-layout`, and bundled `typst-assets` fonts (`Libertinus Serif`)—no Python, no LaTeX, and no external `typst.exe` required.
-* Automatic 1-page check (verified with `PagedDocument` and `lopdf`) with configurable compact trim pass.
+All providers support splitting models (a fast/cheap model for scoring, a better one for writing), searchable model dropdowns, and a quick connection test button.
 
-### 5. Application History & Portable Vault Backup
-* Persists every run to SQLite (`rusqlite` with numbered migrations) and mirrors clean artifacts into `~/ResumeForge/history/YYYY-MM-DD_<Company>_<Role>/` (`Resume_*.pdf`, `resume.yaml`, `CoverLetter_*.pdf`, `cover_letter.md`, `job_description.txt`, `audit_metadata.json`).
-* Fast split-pane **History** view with search/filter/sort and a **4-Tab Interview Prep Inspector** (Submitted Resume, Cover Letter, Original JD & Match Score, Diff/Provenance/Q&A & autosaved Interview Notes).
-* Secret-free `.zip` backup and restore (`rusqlite::backup` + Vault files).
+### 4. Built-In PDF Compilation
+* Uses embedded Typst (`typst`, `typst-pdf`, `typst-layout`, and bundled Libertinus Serif fonts) right inside the Rust binary. You don't need Python, LaTeX, or an external `typst.exe` installed.
+* Automatically checks that your resume stays on 1 page and can run a trim pass if it spills over.
 
----
+### 5. Application History & Backups
+* Saves every run to local SQLite (`rusqlite`) and mirrors the files into clean folders at `~/ResumeForge/history/YYYY-MM-DD_<Company>_<Role>/` (PDFs, YAML, cover letter markdown, original job description, and audit data).
+* Searchable History tab where you can pull up the exact resume, cover letter, JD, and interview notes for any company later.
+* One-click `.zip` vault backup and restore (never includes your API keys).
 
 ## Screenshots
-
-| Workspace Workbench | Settings & Auto-Detect | History & Interview Inspector |
-| --- | --- | --- |
-| ![Workspace](docs/screenshots/workspace.png) | ![Settings](docs/screenshots/settings.png) | ![History](docs/screenshots/history.png) |
-
----
+*Workspace Workbench | Settings & Auto-Detect | History & Interview Inspector*
 
 ## Installation (Windows)
 
-Download the latest release from [GitHub Releases](https://github.com/bpf00010/ResumeForge/releases/latest):
-* `ResumeForge-1.0.0-windows-x64-setup.exe` — Standard Windows NSIS installer.
-* `ResumeForge-1.0.0-windows-x64-portable.exe` — Standalone portable executable.
+Download the latest release from [GitHub Releases](https://github.com/bpf00010/ResumeForge/releases):
+* `ResumeForge-1.0.0-windows-x64-setup.exe` (Standard Windows installer)
+* `ResumeForge-1.0.0-windows-x64-portable.exe` (Standalone portable exe)
 
-Verify downloads against `SHA256SUMS.txt` using PowerShell:
+You can verify the download against `SHA256SUMS.txt` in PowerShell:
 ```powershell
 Get-FileHash .\ResumeForge-1.0.0-windows-x64-portable.exe -Algorithm SHA256
-```
-
-Requires Windows 10/11 (x64) with Microsoft Edge WebView2 Runtime (pre-installed on Windows 11).
-
----
-
-## Build from Source
-
-### Prerequisites
-* **Rust** (1.85+ / Edition 2024)
-* **Node.js** (20+) & **npm**
-* **Windows 10/11** with WebView2 Runtime and MSVC build tools
-
-### Commands
-```powershell
-git clone https://github.com/bpf00010/ResumeForge.git
-cd ResumeForge
-npm install
-
-# Run TypeScript check and Rust test suite
-npx tsc --noEmit
-cargo test --workspace
-
-# Run in development mode
-npm run tauri dev
-
-# Build standalone portable EXE + NSIS installer + SHA256SUMS.txt into dist-release/
-.\scripts\build-release.ps1
-```
-
----
-
-## Architecture
-
-* `crates/forge-core`: Pure UI-agnostic Rust domain library (Vault YAML/MD/PDF/DOCX import, SQLite + migrations, LLM providers + auto-detect, 5-layer verification + voice linter, deterministic `MatchScore`, in-process Typst PDF compiler, `.zip` backup/restore).
-* `src-tauri`: Thin Tauri v2 IPC command bridge + structured `AppError` serializer.
-* `ui/`: Utility-first React + TypeScript frontend (`Segoe UI` + `Cascadia Code`/`Consolas`, dark/light neutral palette, WebView2 `Blob` PDF previews).
-
----
-
-## Privacy & Security
-
-* **Local-first storage:** Vault files and SQLite database stay on your machine under `%APPDATA%\ResumeForge\` and `~/ResumeForge/history/` (unless overridden in Settings).
-* **OS Credential Manager:** OpenRouter and Open WebUI API keys are stored in Windows Credential Manager via `keyring`, never written to SQLite, plaintext config files, or `.zip` vault backups.
-* **Zero telemetry:** No analytics, crash reporting, or background network calls outside explicit provider model queries and completions.
-
----
-
-## License
-
-MIT — see [LICENSE](LICENSE).
