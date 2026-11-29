@@ -19,7 +19,12 @@ try {
     cargo test --workspace
     if ($LASTEXITCODE -ne 0) { throw "cargo test failed" }
 
-    Write-Host "[3/4] Building standalone Windows Tauri release (v$Version)..." -ForegroundColor Cyan
+    Write-Host "[3/4] Cleaning stale bundle installers & building standalone Windows release (v$Version)..." -ForegroundColor Cyan
+    foreach ($Base in @((Join-Path $Root "target\release\bundle"), (Join-Path $Root "src-tauri\target\release\bundle"))) {
+        if (Test-Path $Base) {
+            Remove-Item -Recurse -Force $Base
+        }
+    }
     npm run tauri build
     if ($LASTEXITCODE -ne 0) { throw "tauri build failed" }
 
@@ -49,7 +54,9 @@ try {
         }
         $NsisDir = Join-Path $Base "bundle\nsis"
         if (-not $FoundSetup -and (Test-Path $NsisDir)) {
-            $SetupSrc = Get-ChildItem -Path $NsisDir -Filter "*-setup.exe" | Select-Object -First 1
+            $SetupSrc = Get-ChildItem -Path $NsisDir -Filter "*_${Version}_*-setup.exe" |
+                Sort-Object LastWriteTime -Descending |
+                Select-Object -First 1
             if ($SetupSrc) {
                 Copy-Item -Path $SetupSrc.FullName -Destination $SetupDest -Force
                 $FoundSetup = $true
