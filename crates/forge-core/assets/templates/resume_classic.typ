@@ -4,7 +4,23 @@
 #let data = json("/resume.json")
 
 #let opt(d, k) = if type(d) == dictionary and k in d { d.at(k) } else { none }
-#let nz(s) = if s == none or type(s) != str or s == "" { none } else { s }
+#let nz(s) = {
+  if s == none or type(s) != str {
+    none
+  } else {
+    let t = str(s).trim()
+    let low = lower(t)
+    if t == "" or low == "none" or low == "n/a" or low == "na" or low == "null" {
+      none
+    } else {
+      t
+    }
+  }
+}
+#let norm_date(d) = {
+  let v = nz(d)
+  if v == none { none } else { v.replace(" -- ", " – ").replace(" - ", " – ") }
+}
 #let items(d, k) = {
   let v = opt(d, k)
   if v != none and type(v) == array { v } else { () }
@@ -79,17 +95,17 @@
     v(1pt)
     align(center, text(size: 10.5pt, fill: accent)[#headline])
   }
-  let contact_items = items(basics, "contact_items").filter(c => nz(c) != none)
+  let contact_items = items(basics, "contact_items").map(c => nz(c)).filter(c => c != none)
   if contact_items.len() > 0 {
     v(2pt)
-    align(center, text(size: 9pt, fill: rgb("#333333"))[#contact_items.join("  |  ")])
+    align(center, text(size: 9pt, fill: rgb("#333333"))[#contact_items.map(c => box[#str(c)]).join([  |  ])])
   }
 }
 
 // --- Summary ---
 #let summary = nz(opt(data, "summary"))
 #if summary != none {
-  section("Summary", [#summary])
+  section("Summary", [#str(summary)])
 }
 
 // --- Experience ---
@@ -101,14 +117,14 @@
       let title = nz(opt(exp, "title"))
       let emp_type = nz(opt(exp, "employment_type"))
       let role_line = join_present((title, emp_type), " · ")
-      let dates = nz(opt(exp, "date_range"))
+      let dates = norm_date(opt(exp, "date_range"))
       let loc = nz(opt(exp, "location"))
       block(width: 100%, {
         entry_head(company, dates, if role_line != "" { role_line } else { none }, loc)
         let bullets = items(exp, "bullets").filter(b => nz(b) != none)
         if bullets.len() > 0 {
           v(2pt)
-          list(..bullets.map(b => [#b]))
+          list(..bullets.map(b => [#str(b)]))
         }
       })
       if i < experience.len() - 1 { v(if compact { 3pt } else { 5pt }) }
@@ -124,7 +140,7 @@
       let pname = nz(opt(proj, "name"))
       let sub = nz(opt(proj, "subtitle_or_role"))
       let tech = nz(opt(proj, "tech_stack"))
-      let dates = nz(opt(proj, "date_range"))
+      let dates = norm_date(opt(proj, "date_range"))
       let url = nz(opt(proj, "url"))
       let right_top = if dates != none { dates } else { tech }
       let sub_left = join_present((sub, if dates != none { tech } else { none }), " — ")
@@ -138,7 +154,7 @@
         let bullets = items(proj, "bullets").filter(b => nz(b) != none)
         if bullets.len() > 0 {
           v(2pt)
-          list(..bullets.map(b => [#b]))
+          list(..bullets.map(b => [#str(b)]))
         }
       })
       if i < projects.len() - 1 { v(if compact { 2.5pt } else { 4pt }) }
@@ -153,7 +169,7 @@
     for (i, edu) in education.enumerate() {
       let inst = nz(opt(edu, "institution"))
       let deg = nz(opt(edu, "degree_line"))
-      let dates = nz(opt(edu, "date_range"))
+      let dates = norm_date(opt(edu, "date_range"))
       let loc = nz(opt(edu, "location"))
       let gpa = nz(opt(edu, "gpa"))
       let honors = nz(opt(edu, "honors_line"))
@@ -229,7 +245,7 @@
           let bullets = items(item, "bullets").filter(b => nz(b) != none)
           if bullets.len() > 0 {
             v(2pt)
-            list(..bullets.map(b => [#b]))
+            list(..bullets.map(b => [#str(b)]))
           }
         })
         if i < entries.len() - 1 { v(3pt) }

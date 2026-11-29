@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+use chrono::{Datelike, NaiveDate};
 use serde::Serialize;
 use typst::diag::{FileError, FileResult, Warned};
 use typst::foundations::{Bytes, Datetime};
@@ -13,7 +14,7 @@ use typst_pdf::PdfOptions;
 
 use crate::error::{ForgeError, Result};
 use crate::settings::{OnePagePolicy, PdfRenderOptions};
-use crate::vault::{MasterResume, format_date_range};
+use crate::vault::{MasterResume, format_date_range, unescape_stray_markdown};
 use crate::verify::entity_lock::{
     GroundedText, VerifiedBullet, VerifiedCoverLetter, VerifiedExperience, VerifiedProject,
     VerifiedResume, VerifiedSkillCategory,
@@ -24,19 +25,59 @@ const COVER_LETTER_TEMPLATE: &str = include_str!("../../assets/templates/cover_l
 
 const MAIN_PATH: &str = "/main.typ";
 
-/// Escape Typst special markup characters if interpolating raw text into Typst source.
-pub fn escape_typst_markup(input: &str) -> String {
-    let mut out = String::with_capacity(input.len() + 8);
-    for ch in input.chars() {
-        match ch {
-            '\\' | '#' | '$' | '@' | '*' | '_' | '<' | '>' | '[' | ']' | '`' => {
-                out.push('\\');
-                out.push(ch);
-            }
-            _ => out.push(ch),
-        }
+/// Normalize plain UTF-8 display text for JSON -> Typst serialization.
+/// Typst `json(...)` strings are already literal text (never parsed as Typst markup),
+/// so no backslash escaping is ever needed; any stray Markdown/LaTeX-style escapes (`\$`, etc.)
+/// are stripped so `$200k+`, `C#`, `100%`, and `N10-009` render cleanly without backslashes.
+pub fn normalize_display_text(input: &str) -> String {
+    unescape_stray_markdown(input)
+}
+
+fn is_empty_or_none_literal(s: &str) -> bool {
+    let trimmed = s.trim();
+    trimmed.is_empty()
+        || matches!(
+            trimmed.to_lowercase().as_str(),
+            "none" | "n/a" | "na" | "null" | "nil" | "-"
+        )
+}
+
+/// Normalize display URLs (`linkedin`, `github`, `website`) by stripping `https://`, `http://`,
+/// `www.`, and trailing slashes while ignoring placeholder values like `"None"` / `"N/A"`.
+pub fn format_contact_url(raw: &str) -> Option<String> {
+    let cleaned = normalize_display_text(raw);
+    if is_empty_or_none_literal(&cleaned) {
+        return None;
     }
-    out
+    let lower = cleaned.to_lowercase();
+    let without_scheme = if lower.starts_with("https://") {
+        &cleaned["https://".len()..]
+    } else if lower.starts_with("http://") {
+        &cleaned["http://".len()..]
+    } else {
+        cleaned.as_str()
+    };
+    let without_www = if without_scheme.to_lowercase().starts_with("www.") {
+        &without_scheme["www.".len()..]
+    } else {
+        without_scheme
+    };
+    let trimmed = without_www.trim().trim_end_matches('/');
+    if is_empty_or_none_literal(trimmed) {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// Format an ISO `YYYY-MM-DD` date into human form (`November 28, 2026`); pass through
+/// already-formatted human dates cleanly.
+pub fn format_human_date(raw: &str) -> String {
+    let cleaned = normalize_display_text(raw);
+    if let Ok(d) = NaiveDate::parse_from_str(cleaned.trim(), "%Y-%m-%d") {
+        return format!("{} {}, {}", d.format("%B"), d.day(), d.year());
+    }
+    cleaned
 }
 
 /// Strictly display-only resume DTO passed to Typst.
@@ -139,19 +180,31 @@ impl RenderResume {
             resume.basics.location.as_deref(),
             resume.basics.phone.as_deref(),
             resume.basics.email.as_deref(),
+        ] {
+            if let Some(val) = clean_opt(opt) {
+                contact_items.push(val);
+            }
+        }
+        for url_opt in [
             resume.basics.linkedin.as_deref(),
             resume.basics.github.as_deref(),
             resume.basics.website.as_deref(),
+        ] {
+            if let Some(url) = url_opt.and_then(format_contact_url) {
+                contact_items.push(url);
+            }
+        }
+        for opt in [
             resume.basics.work_authorization.as_deref(),
             resume.basics.clearance.as_deref(),
         ] {
-            if let Some(val) = opt.map(str::trim).filter(|s| !s.is_empty()) {
-                contact_items.push(val.to_string());
+            if let Some(val) = clean_opt(opt) {
+                contact_items.push(val);
             }
         }
 
         let basics = RenderBasics {
-            full_name: resume.basics.display_name(),
+            full_name: normalize_display_text(&resume.basics.display_name()),
             headline: clean_opt(
                 resume
                     .headline
@@ -170,19 +223,20 @@ impl RenderResume {
             .experience
             .iter()
             .map(|e| RenderExperience {
-                company: e.company.trim().to_string(),
-                title: e.title.trim().to_string(),
+                company: normalize_display_text(&e.company),
+                title: normalize_display_text(&e.title),
                 location: clean_opt(e.location.as_deref()),
                 employment_type: clean_opt(e.employment_type.as_deref()),
                 date_range: format_date_range(
                     Some(&e.start_date),
                     e.end_date.as_deref(),
                     e.is_current,
-                ),
+                )
+                .map(|d| normalize_display_text(&d)),
                 bullets: e
                     .bullets
                     .iter()
-                    .map(|b| b.text.trim().to_string())
+                    .map(|b| normalize_display_text(&b.text))
                     .filter(|s| !s.is_empty())
                     .collect(),
             })
@@ -195,28 +249,29 @@ impl RenderResume {
                 let tech_joined = p
                     .technologies
                     .iter()
-                    .map(|t| t.trim())
+                    .map(|t| normalize_display_text(t))
                     .filter(|t| !t.is_empty())
                     .collect::<Vec<_>>()
                     .join(", ");
                 RenderProject {
-                    name: p.name.trim().to_string(),
+                    name: normalize_display_text(&p.name),
                     subtitle_or_role: clean_opt(p.subtitle_or_role.as_deref()),
                     tech_stack: if tech_joined.is_empty() {
                         None
                     } else {
                         Some(tech_joined)
                     },
-                    url: clean_opt(p.url.as_deref()),
+                    url: p.url.as_deref().and_then(format_contact_url),
                     date_range: format_date_range(
                         p.start_date.as_deref(),
                         p.end_date.as_deref(),
                         false,
-                    ),
+                    )
+                    .map(|d| normalize_display_text(&d)),
                     bullets: p
                         .bullets
                         .iter()
-                        .map(|b| b.text.trim().to_string())
+                        .map(|b| normalize_display_text(&b.text))
                         .filter(|s| !s.is_empty())
                         .collect(),
                 }
@@ -227,30 +282,31 @@ impl RenderResume {
             .education
             .iter()
             .map(|ed| {
-                let deg = ed.degree.trim();
-                let fld = ed.field.as_deref().map(str::trim).unwrap_or("");
+                let deg = normalize_display_text(&ed.degree);
+                let fld = clean_opt(ed.field.as_deref()).unwrap_or_default();
                 let degree_line = match (deg.is_empty(), fld.is_empty()) {
                     (false, false) => Some(format!("{deg} in {fld}")),
-                    (false, true) => Some(deg.to_string()),
-                    (true, false) => Some(fld.to_string()),
+                    (false, true) => Some(deg),
+                    (true, false) => Some(fld),
                     (true, true) => None,
                 };
                 let honors_joined = ed
                     .honors_or_coursework
                     .iter()
-                    .map(|h| h.trim())
+                    .map(|h| normalize_display_text(h))
                     .filter(|h| !h.is_empty())
                     .collect::<Vec<_>>()
                     .join(", ");
                 RenderEducation {
-                    institution: ed.institution.trim().to_string(),
+                    institution: normalize_display_text(&ed.institution),
                     degree_line,
                     location: clean_opt(ed.location.as_deref()),
                     date_range: format_date_range(
                         ed.start_date.as_deref(),
                         ed.end_date.as_deref(),
                         false,
-                    ),
+                    )
+                    .map(|d| normalize_display_text(&d)),
                     gpa: clean_opt(ed.gpa.as_deref()),
                     honors_line: if honors_joined.is_empty() {
                         None
@@ -265,18 +321,17 @@ impl RenderResume {
             .certifications
             .iter()
             .map(|c| {
-                let date_parts: Vec<&str> = [
+                let date_parts: Vec<String> = [
                     c.date.as_deref(),
                     c.expiry_date.as_deref(),
                     c.status.as_deref(),
                 ]
                 .into_iter()
                 .flatten()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
+                .filter_map(|s| clean_opt(Some(s)))
                 .collect();
                 RenderCertification {
-                    name: c.name.trim().to_string(),
+                    name: normalize_display_text(&c.name),
                     issuer: clean_opt(c.issuer.as_deref()),
                     credential_code: clean_opt(c.credential_id.as_deref()),
                     date_display: if date_parts.is_empty() {
@@ -295,7 +350,7 @@ impl RenderResume {
                 let items_line = s
                     .items
                     .iter()
-                    .map(|i| i.trim())
+                    .map(|i| normalize_display_text(i))
                     .filter(|i| !i.is_empty())
                     .collect::<Vec<_>>()
                     .join(", ");
@@ -303,7 +358,7 @@ impl RenderResume {
                     None
                 } else {
                     Some(RenderSkillGroup {
-                        category: s.category.trim().to_string(),
+                        category: normalize_display_text(&s.category),
                         items_line,
                     })
                 }
@@ -318,16 +373,16 @@ impl RenderResume {
                     .awards
                     .iter()
                     .map(|a| RenderExtraEntry {
-                        title: a.title.trim().to_string(),
+                        title: normalize_display_text(&a.title),
                         subtitle: clean_opt(a.issuer.as_deref()),
                         date_range: clean_opt(a.date.as_deref()),
                         location: None,
                         bullets: a
                             .description
                             .as_deref()
-                            .map(str::trim)
+                            .map(normalize_display_text)
                             .filter(|s| !s.is_empty())
-                            .map(|s| vec![s.to_string()])
+                            .map(|s| vec![s])
                             .unwrap_or_default(),
                     })
                     .collect(),
@@ -340,18 +395,19 @@ impl RenderResume {
                     .leadership_and_volunteer
                     .iter()
                     .map(|v| RenderExtraEntry {
-                        title: v.organization.trim().to_string(),
+                        title: normalize_display_text(&v.organization),
                         subtitle: clean_opt(Some(&v.role)),
                         date_range: format_date_range(
                             v.start_date.as_deref(),
                             v.end_date.as_deref(),
                             false,
-                        ),
+                        )
+                        .map(|d| normalize_display_text(&d)),
                         location: clean_opt(v.location.as_deref()),
                         bullets: v
                             .bullets
                             .iter()
-                            .map(|b| b.text.trim().to_string())
+                            .map(|b| normalize_display_text(&b.text))
                             .filter(|s| !s.is_empty())
                             .collect(),
                     })
@@ -365,10 +421,10 @@ impl RenderResume {
                     .publications
                     .iter()
                     .map(|p| RenderExtraEntry {
-                        title: p.title.trim().to_string(),
+                        title: normalize_display_text(&p.title),
                         subtitle: clean_opt(p.venue.as_deref()),
                         date_range: clean_opt(p.date.as_deref()),
-                        location: clean_opt(p.url.as_deref()),
+                        location: p.url.as_deref().and_then(format_contact_url),
                         bullets: clean_opt(p.authors.as_deref())
                             .map(|a| vec![a])
                             .unwrap_or_default(),
@@ -381,13 +437,13 @@ impl RenderResume {
                 .languages
                 .iter()
                 .filter_map(|l| {
-                    let lang = l.language.trim();
+                    let lang = normalize_display_text(&l.language);
                     if lang.is_empty() {
                         return None;
                     }
                     match clean_opt(l.proficiency.as_deref()) {
                         Some(prof) => Some(format!("{lang} ({prof})")),
-                        None => Some(lang.to_string()),
+                        None => Some(lang),
                     }
                 })
                 .collect::<Vec<_>>()
@@ -423,50 +479,59 @@ impl RenderResume {
 
 impl RenderCoverLetter {
     pub fn from_verified(cl: &VerifiedCoverLetter) -> Self {
-        let contact_parts: Vec<&str> = [
+        let mut contact_parts: Vec<String> = Vec::new();
+        for opt in [
             cl.basics.location.as_deref(),
             cl.basics.email.as_deref(),
             cl.basics.phone.as_deref(),
+        ] {
+            if let Some(val) = clean_opt(opt) {
+                contact_parts.push(val);
+            }
+        }
+        for url_opt in [
             cl.basics.linkedin.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect();
+            cl.basics.github.as_deref(),
+            cl.basics.website.as_deref(),
+        ] {
+            if let Some(url) = url_opt.and_then(format_contact_url) {
+                contact_parts.push(url);
+            }
+        }
 
-        let subject = match (cl.role.trim().is_empty(), cl.company.trim().is_empty()) {
-            (false, false) => Some(format!("Re: {} at {}", cl.role.trim(), cl.company.trim())),
-            (false, true) => Some(format!("Re: {}", cl.role.trim())),
-            (true, false) => Some(format!("Re: {}", cl.company.trim())),
+        let role = normalize_display_text(&cl.role);
+        let company = normalize_display_text(&cl.company);
+        let subject = match (role.is_empty(), company.is_empty()) {
+            (false, false) => Some(format!("Re: {role} at {company}")),
+            (false, true) => Some(format!("Re: {role}")),
+            (true, false) => Some(format!("Re: {company}")),
             (true, true) => None,
         };
 
         Self {
-            full_name: cl.basics.display_name(),
+            full_name: normalize_display_text(&cl.basics.display_name()),
             contact_line: if contact_parts.is_empty() {
                 None
             } else {
                 Some(contact_parts.join("  |  "))
             },
-            date: cl.date.trim().to_string(),
+            date: format_human_date(&cl.date),
             subject_line: subject,
-            greeting: cl.greeting.trim().to_string(),
+            greeting: normalize_display_text(&cl.greeting),
             paragraphs: cl
                 .paragraphs
                 .iter()
-                .map(|p| p.text.trim().to_string())
+                .map(|p| normalize_display_text(&p.text))
                 .filter(|s| !s.is_empty())
                 .collect(),
-            signoff: cl.signoff.trim().to_string(),
+            signoff: normalize_display_text(&cl.signoff),
         }
     }
 }
 
 fn clean_opt(opt: Option<&str>) -> Option<String> {
-    opt.map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
+    opt.map(normalize_display_text)
+        .filter(|s| !is_empty_or_none_literal(s))
 }
 
 fn project_file_id(path: &str) -> FileId {
@@ -557,12 +622,13 @@ pub struct RenderedPdf {
     pub warnings: Vec<String>,
 }
 
-/// Compile a verified resume into PDF bytes using in-process Typst with default options.
+/// Compile a verified resume into PDF bytes using in-process Typst with default options
+/// (enforcing strict 1-page compact + lowest-priority bullet auto-trimming).
 pub fn render_resume_pdf(resume: &VerifiedResume) -> Result<RenderedPdf> {
-    render_resume_pdf_with_options(resume, &PdfRenderOptions::default())
+    render_resume_with_options(resume, &PdfRenderOptions::default())
 }
 
-/// Compile a verified resume into PDF bytes using strictly display-only `RenderResume`.
+/// Compile a single pass of a verified resume without auto-trimming.
 pub fn render_resume_pdf_with_options(
     resume: &VerifiedResume,
     options: &PdfRenderOptions,
@@ -581,12 +647,106 @@ pub fn render_resume_with_options(
     options: &PdfRenderOptions,
 ) -> Result<RenderedPdf> {
     let first = render_resume_pdf_with_options(resume, options)?;
-    if first.page_count <= 1 || resume.compact || options.one_page_policy == OnePagePolicy::Warn {
+    if first.page_count <= 1 || options.one_page_policy == OnePagePolicy::Warn {
         return Ok(first);
     }
-    let mut compact_resume = resume.clone();
-    compact_resume.compact = true;
-    render_resume_pdf_with_options(&compact_resume, options)
+
+    let mut working = resume.clone();
+    working.compact = true;
+    let mut current = render_resume_pdf_with_options(&working, options)?;
+    let mut trimmed_count = 0usize;
+
+    // Step 2: iteratively drop lowest-priority tail bullets / optional tail entries until page_count == 1.
+    while current.page_count > 1 {
+        let step_drop = if current.page_count > 2 && total_resume_bullets(&working) > 12 {
+            (total_resume_bullets(&working) - 8).div_ceil(2)
+        } else {
+            1
+        };
+        let mut dropped_this_round = 0usize;
+        for _ in 0..step_drop {
+            if drop_one_lowest_priority_item(&mut working) {
+                dropped_this_round += 1;
+                trimmed_count += 1;
+            } else {
+                break;
+            }
+        }
+        if dropped_this_round == 0 {
+            break;
+        }
+        current = render_resume_pdf_with_options(&working, options)?;
+    }
+
+    current.compact_applied = true;
+    if trimmed_count > 0 {
+        current.warnings.push(format!(
+            "Auto-trimmed {trimmed_count} lowest-priority bullet(s)/item(s) to fit strict 1-page resume budget."
+        ));
+    }
+    Ok(current)
+}
+
+fn total_resume_bullets(resume: &VerifiedResume) -> usize {
+    let exp_b: usize = resume.experience.iter().map(|e| e.bullets.len()).sum();
+    let proj_b: usize = resume.projects.iter().map(|p| p.bullets.len()).sum();
+    exp_b + proj_b
+}
+
+/// Deterministic priority-preserving trim: drops from trailing bullets on projects/older roles first,
+/// then from the primary role down to at least 2 bullets, then optional tail sections.
+fn drop_one_lowest_priority_item(resume: &mut VerifiedResume) -> bool {
+    if let Some(proj) = resume.projects.iter_mut().rev().find(|p| p.bullets.len() > 2) {
+        proj.bullets.pop();
+        return true;
+    }
+    if resume.experience.len() > 1
+        && let Some(exp) = resume
+            .experience
+            .iter_mut()
+            .skip(1)
+            .rev()
+            .find(|e| e.bullets.len() > 2)
+    {
+        exp.bullets.pop();
+        return true;
+    }
+    if let Some((idx, len)) = resume
+        .experience
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (i, e.bullets.len()))
+        .max_by_key(|(i, len)| (*len, *i))
+        && len > 2
+    {
+        resume.experience[idx].bullets.pop();
+        return true;
+    }
+    if let Some(proj) = resume.projects.iter_mut().rev().find(|p| !p.bullets.is_empty()) {
+        proj.bullets.pop();
+        return true;
+    }
+    if !resume.languages.is_empty() {
+        resume.languages.pop();
+        return true;
+    }
+    if !resume.publications.is_empty() {
+        resume.publications.pop();
+        return true;
+    }
+    if !resume.leadership_and_volunteer.is_empty() {
+        resume.leadership_and_volunteer.pop();
+        return true;
+    }
+    if !resume.awards.is_empty() {
+        resume.awards.pop();
+        return true;
+    }
+    if let Some(exp) = resume.experience.iter_mut().rev().find(|e| e.bullets.len() > 1) {
+        exp.bullets.pop();
+        return true;
+    }
+    false
 }
 
 /// Compile a preview directly from the user's `MasterResume` using `PdfRenderOptions`.
@@ -678,13 +838,53 @@ pub fn count_pdf_pages_lopdf(pdf_bytes: &[u8]) -> Result<usize> {
     Ok(doc.get_pages().len())
 }
 
+fn assert_no_provenance_keys(val: &serde_json::Value, path: &str) -> Result<()> {
+    match val {
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                if k == "source_ids" || k == "primary_source_id" {
+                    return Err(ForgeError::Render(format!(
+                        "provenance metadata key '{k}' leaked into render JSON at {path}.{k}"
+                    )));
+                }
+                if k == "summary" && !v.is_null() && !v.is_string() {
+                    return Err(ForgeError::Render(format!(
+                        "render JSON '{path}.summary' must be plain string or null, found non-string"
+                    )));
+                }
+                if (k == "bullets" || k == "paragraphs")
+                    && let Some(arr) = v.as_array()
+                {
+                    for (idx, item) in arr.iter().enumerate() {
+                        if !item.is_string() {
+                            return Err(ForgeError::Render(format!(
+                                "render JSON '{path}.{k}[{idx}]' must be plain string, found non-string"
+                            )));
+                        }
+                    }
+                }
+                assert_no_provenance_keys(v, &format!("{path}.{k}"))?;
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for (idx, item) in arr.iter().enumerate() {
+                assert_no_provenance_keys(item, &format!("{path}[{idx}]"))?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn compile_json_template<T: Serialize>(
     template: &str,
     json_vpath: &str,
     payload: &T,
     compact_applied: bool,
 ) -> Result<RenderedPdf> {
-    let json_bytes = serde_json::to_vec(payload)?;
+    let value = serde_json::to_value(payload)?;
+    assert_no_provenance_keys(&value, "$")?;
+    let json_bytes = serde_json::to_vec(&value)?;
     let world = ForgeWorld::new(template, json_vpath, json_bytes);
     let Warned { output, warnings } = typst::compile::<PagedDocument>(&world);
     let doc = output.map_err(|diags| {
@@ -871,12 +1071,44 @@ mod tests {
     }
 
     #[test]
-    fn detects_overflow_beyond_one_page() {
+    fn detects_overflow_beyond_one_page_when_policy_is_warn() {
         let bloated = sample_verified_resume(60);
-        let rendered = render_resume_with_page_check(&bloated).unwrap();
+        let opts = PdfRenderOptions {
+            one_page_policy: OnePagePolicy::Warn,
+            ..Default::default()
+        };
+        let rendered = render_resume_with_options(&bloated, &opts).unwrap();
         assert!(rendered.page_count > 1);
         assert!(rendered.exceeds_one_page);
+    }
+
+    #[test]
+    fn auto_trim_drops_lowest_priority_bullets_until_one_page() {
+        let bloated = sample_verified_resume(60);
+        let rendered = render_resume_pdf(&bloated).unwrap();
+        assert_eq!(rendered.page_count, 1);
+        assert!(!rendered.exceeds_one_page);
         assert!(rendered.compact_applied);
+        assert!(
+            rendered
+                .warnings
+                .iter()
+                .any(|w| w.contains("Auto-trimmed")),
+            "expected trim warning, got: {:?}",
+            rendered.warnings
+        );
+    }
+
+    #[test]
+    fn unescapes_stray_markdown_backslashes_and_blocks_provenance_keys() {
+        assert_eq!(
+            normalize_display_text(r"Saved \$200k+ using C\# at 100\% SLA (N10-009)."),
+            "Saved $200k+ using C# at 100% SLA (N10-009)."
+        );
+        let leaked = serde_json::json!({
+            "summary": { "text": "x", "source_ids": ["ref_02"] }
+        });
+        assert!(assert_no_provenance_keys(&leaked, "$").is_err());
     }
 
     #[test]
@@ -904,7 +1136,39 @@ mod tests {
         assert!(rendered.bytes.starts_with(b"%PDF-"));
         assert_eq!(rendered.page_count, 1);
         let text = extract_pdf_text(&rendered.bytes).unwrap();
+        assert!(text.contains("November 28, 2026"), "expected human local date: {text}");
         assert!(!text.contains("source_ids"));
         assert!(!text.contains("text:"));
+    }
+
+    #[test]
+    fn contact_bar_omits_none_strips_urls_unescapes_dollar_and_formats_dates() {
+        let mut resume = sample_verified_resume(0);
+        resume.basics.linkedin = Some("https://www.linkedin.com/in/jmercer/".into());
+        resume.basics.github = Some("https://github.com/bpf00010".into());
+        resume.basics.website = Some("http://www.jmercer.dev/".into());
+        resume.basics.clearance = Some("None".into());
+        resume.basics.work_authorization = Some("N/A".into());
+        resume.experience[0].start_date = "August 2024".into();
+        resume.experience[0].end_date = Some("May 2025".into());
+        resume.experience[0].is_current = false;
+        resume.experience[0].bullets[0].text = r"Cut cloud spend by \$200k+ annually.".into();
+
+        let display = RenderResume::from_verified(&resume, &PdfRenderOptions::default());
+        assert!(!display.basics.contact_items.iter().any(|c| c.eq_ignore_ascii_case("none")));
+        assert!(!display.basics.contact_items.iter().any(|c| c.eq_ignore_ascii_case("n/a")));
+        assert!(display.basics.contact_items.contains(&"linkedin.com/in/jmercer".into()));
+        assert!(display.basics.contact_items.contains(&"github.com/bpf00010".into()));
+        assert!(display.basics.contact_items.contains(&"jmercer.dev".into()));
+
+        let rendered = render_resume_pdf(&resume).unwrap();
+        let pdf_text = extract_pdf_text(&rendered.bytes).unwrap();
+        assert!(pdf_text.contains("$200k+"), "missing $200k+: {pdf_text}");
+        assert!(!pdf_text.contains(r"\$"), "found escaped \\$: {pdf_text}");
+        assert!(pdf_text.contains("github.com/bpf00010"), "missing stripped github url: {pdf_text}");
+        assert!(pdf_text.contains("linkedin.com/in/jmercer"), "missing stripped linkedin url: {pdf_text}");
+        assert!(!pdf_text.contains("https://"), "url still contains https://: {pdf_text}");
+        assert!(!pdf_text.contains("None"), "omitted clearance None leaked: {pdf_text}");
+        assert!(pdf_text.contains("August 2024 – May 2025"), "expected en-dash range: {pdf_text}");
     }
 }

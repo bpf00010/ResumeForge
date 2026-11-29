@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   base64ToPdfBlobUrl,
   copyToClipboard,
@@ -24,12 +24,13 @@ import type {
   WorkspaceRunResult,
 } from "../api/types";
 import { DiffProvenancePanel } from "./DiffProvenancePanel";
+import { ErrorBanner } from "./ErrorBanner";
 import { MatchScorePanel } from "./MatchScorePanel";
 import { ModelCombobox } from "./ModelCombobox";
 import { OnboardingBar } from "./OnboardingBar";
 
 type ModeKind = "auto" | "qa" | "review";
-type RightTab = "preview" | "diff" | "score";
+type RightTab = "qa" | "preview" | "diff" | "score";
 type PreviewDocKind = "resume_pdf" | "cover_pdf" | "cover_md";
 
 export interface ReopenSeed {
@@ -47,6 +48,7 @@ interface WorkspaceViewProps {
   onSelectProvider: (next: ProviderId) => void;
   autoSelectedNote: string | null;
   vaultEmpty: boolean;
+  vaultPlaceholders: string[];
   reopenSeed: ReopenSeed | null;
   referenceDocs: ReferenceDoc[];
   onVaultRefresh: () => Promise<void>;
@@ -69,6 +71,7 @@ export function WorkspaceView({
   onSelectProvider,
   autoSelectedNote,
   vaultEmpty,
+  vaultPlaceholders,
   reopenSeed,
   referenceDocs,
   onVaultRefresh,
@@ -98,6 +101,8 @@ export function WorkspaceView({
   const [qaAnswers, setQaAnswers] = useState<QaUserAnswer[]>([]);
   const [reviewResult, setReviewResult] = useState<ResumeReviewResult | null>(null);
   const [exportingOverride, setExportingOverride] = useState(false);
+  const rightPaneContentRef = useRef<HTMLDivElement>(null);
+  const qaScrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!reopenSeed) return;
@@ -213,6 +218,7 @@ export function WorkspaceView({
     const activePrimary = primaryModel.trim();
     const activeFast = fastModel.trim() || null;
 
+    let completionStatus = "Ready";
     setErrorMsg(null);
     setRunning(true);
     onStatus(true, `Running ${mode.toUpperCase()} via ${PROVIDER_LABELS[activeProvider]}...`);
@@ -243,9 +249,10 @@ export function WorkspaceView({
           primary_model: activePrimary,
           fast_model: activeFast,
         });
-        setQaGapResult(res);
+        const questions = Array.isArray(res.questions) ? res.questions : [];
+        setQaGapResult({ ...res, questions });
         setQaAnswers(
-          res.questions.map((q) => ({
+          questions.map((q) => ({
             question_id: q.id,
             question_text: q.question,
             classification: q.classification,
@@ -255,7 +262,12 @@ export function WorkspaceView({
             save_to_reference_vault: false,
           })),
         );
-        setRightTab("score");
+        setRightTab("qa");
+        setTimeout(() => {
+          rightPaneContentRef.current?.scrollTo({ top: 0 });
+          qaScrollRef.current?.scrollTo({ top: 0 });
+        }, 0);
+        completionStatus = "Pass 1 complete — answer questions or run Pass 2";
       } else {
         const res = await workspaceRunReview({
           company: company.trim() || null,
@@ -269,21 +281,23 @@ export function WorkspaceView({
         setReviewResult(res);
         setRightTab("score");
       }
-      onStatus(false, "Ready");
     } catch (e) {
       setErrorMsg(formatAppError(e));
-      onStatus(false, "Error");
+      completionStatus = "Error";
     } finally {
       setRunning(false);
+      onStatus(false, completionStatus);
     }
   };
 
-  const handleQaSynthesize = async () => {
+  const handleQaSynthesize = async (overrideAnswers?: QaUserAnswer[]) => {
     if (running) return;
     const activeProvider = provider;
     const activePrimary = primaryModel.trim();
     const activeFast = fastModel.trim() || null;
+    const effectiveAnswers = overrideAnswers ?? qaAnswers;
 
+    let completionStatus = "Ready";
     setErrorMsg(null);
     setRunning(true);
     onStatus(true, `Synthesizing Pass 2 via ${PROVIDER_LABELS[activeProvider]}...`);
@@ -297,18 +311,18 @@ export function WorkspaceView({
         provider: activeProvider,
         primary_model: activePrimary,
         fast_model: activeFast,
-        answers: qaAnswers,
+        answers: effectiveAnswers,
         manual_override: false,
       });
       setRunResult(res);
       setRightTab(res.bundle.verification.passed ? "preview" : "diff");
       onVaultRefresh();
-      onStatus(false, "Ready");
     } catch (e) {
       setErrorMsg(formatAppError(e));
-      onStatus(false, "Error");
+      completionStatus = "Error";
     } finally {
       setRunning(false);
+      onStatus(false, completionStatus);
     }
   };
 
@@ -376,6 +390,34 @@ export function WorkspaceView({
             onStartAiWizard={onStartAiVaultWizard}
             onStatus={onStatus}
           />
+        )}
+        {vaultPlaceholders.length > 0 && (
+          <div
+            className="alert-red"
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 6,
+              fontSize: 12,
+            }}
+          >
+            <strong>
+              Placeholder data detected in master_resume.yaml — fix before generating PDFs
+            </strong>
+            <div className="mono" style={{ fontSize: 11 }}>
+              {vaultPlaceholders.slice(0, 4).join(" | ")}
+              {vaultPlaceholders.length > 4 ? ` (+${vaultPlaceholders.length - 4} more)` : ""}
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={onStartAiVaultWizard}
+              >
+                Open AI Vault Setup Wizard (Replace Placeholders)
+              </button>
+            </div>
+          </div>
         )}
         <div className="field-group">
           <span className="label">Workflow Mode</span>
@@ -551,90 +593,53 @@ export function WorkspaceView({
             : mode === "auto"
               ? "Generate Tailored Bundle (Ctrl+Enter)"
               : mode === "qa"
-                ? "Analyze Gaps — Pass 1 (Ctrl+Enter)"
+                ? qaGapResult
+                  ? "Re-run Gap Analysis — Pass 1 (Ctrl+Enter)"
+                  : "Analyze Gaps — Pass 1 (Ctrl+Enter)"
                 : "Run Resume Review & Score (Ctrl+Enter)"}
         </button>
 
-        {errorMsg && <div className="alert-red mono">{errorMsg}</div>}
+        {errorMsg && <ErrorBanner message={errorMsg} />}
 
-        {/* Mode B Inline Q&A Form */}
         {mode === "qa" && qaGapResult && (
-          <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span className="label">Pass 1 Gap Questions ({qaAnswers.length})</span>
-              <span className="badge">Baseline {qaGapResult.before_score.total}/100</span>
-            </div>
-            {qaAnswers.map((ans, idx) => (
-              <div
-                key={ans.question_id}
-                style={{
-                  borderTop: idx > 0 ? "1px solid var(--border)" : "none",
-                  paddingTop: idx > 0 ? 8 : 0,
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 6,
-                }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
-                  <span className="mono badge">{ans.question_id}</span>
-                  <span className="badge badge-amber">{ans.classification}</span>
-                </div>
-                <div style={{ fontSize: 12.5, fontWeight: 500 }}>{ans.question_text}</div>
-                <textarea
-                  rows={2}
-                  disabled={ans.skipped}
-                  value={ans.answer_text}
-                  onChange={(e) => {
-                    const next = [...qaAnswers];
-                    next[idx] = { ...next[idx], answer_text: e.target.value };
-                    setQaAnswers(next);
-                  }}
-                  placeholder="Enter verified facts/metrics only..."
-                />
-                <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-                  <label className="check-row">
-                    <input
-                      type="checkbox"
-                      checked={ans.skipped}
-                      onChange={(e) => {
-                        const next = [...qaAnswers];
-                        next[idx] = { ...next[idx], skipped: e.target.checked };
-                        setQaAnswers(next);
-                      }}
-                    />
-                    <span>Skip</span>
-                  </label>
-                  <label className="check-row">
-                    <input
-                      type="checkbox"
-                      disabled={ans.skipped}
-                      checked={ans.save_to_reference_vault}
-                      onChange={(e) => {
-                        const next = [...qaAnswers];
-                        next[idx] = { ...next[idx], save_to_reference_vault: e.target.checked };
-                        setQaAnswers(next);
-                      }}
-                    />
-                    <span>Save to Reference Vault</span>
-                  </label>
-                </div>
-              </div>
-            ))}
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={running}
-              onClick={handleQaSynthesize}
-            >
-              Synthesize Grounded Resume &amp; Cover Letter (Pass 2)
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            style={{
+              justifyContent: "space-between",
+              width: "100%",
+              borderColor: "var(--accent)",
+              background: "var(--accent-subtle)",
+            }}
+            onClick={() => setRightTab("qa")}
+          >
+            <span>
+              Pass 1 complete · {qaAnswers.length} question{qaAnswers.length === 1 ? "" : "s"} ready
+            </span>
+            <span className="mono">-&gt;</span>
+          </button>
         )}
       </div>
 
       {/* Right Tabbed Results Pane */}
       <div className="pane-right">
         <div className="tab-strip">
+          {qaGapResult && (
+            <button
+              type="button"
+              className={`tab-btn ${rightTab === "qa" ? "active" : ""}`}
+              onClick={() => setRightTab("qa")}
+            >
+              Gap Q&amp;A ({qaAnswers.length})
+            </button>
+          )}
+          <button
+            type="button"
+            className={`tab-btn ${rightTab === "score" ? "active" : ""}`}
+            onClick={() => setRightTab("score")}
+          >
+            Match Score &amp; Audit
+          </button>
           <button
             type="button"
             className={`tab-btn ${rightTab === "preview" ? "active" : ""}`}
@@ -654,16 +659,141 @@ export function WorkspaceView({
               </span>
             )}
           </button>
-          <button
-            type="button"
-            className={`tab-btn ${rightTab === "score" ? "active" : ""}`}
-            onClick={() => setRightTab("score")}
-          >
-            Match Score &amp; Audit
-          </button>
         </div>
 
-        <div className="pane-content">
+        <div
+          ref={rightPaneContentRef}
+          className="pane-content"
+          style={
+            rightTab === "qa"
+              ? { overflow: "hidden", display: "flex", flexDirection: "column" }
+              : undefined
+          }
+        >
+          {rightTab === "qa" && qaGapResult && (() => {
+            const answeredCount = qaAnswers.filter((a) => !a.skipped && a.answer_text.trim().length > 0).length;
+            const skippedCount = qaAnswers.filter((a) => a.skipped).length;
+            const remainingCount = Math.max(0, qaAnswers.length - answeredCount - skippedCount);
+            return (
+              <div className="qa-tab-shell">
+                <div
+                  className="panel"
+                  style={{
+                    flexShrink: 0,
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 8,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span className="label">Pass 1 Gap Questions ({qaAnswers.length})</span>
+                    <span className="badge">Baseline {qaGapResult.before_score.total}/100</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setRightTab("score")}
+                  >
+                    Inspect Match Score &amp; Audit
+                  </button>
+                </div>
+
+                <div ref={qaScrollRef} className="qa-tab-scroll">
+                  {qaAnswers.length === 0 ? (
+                    <div className="panel muted" style={{ fontSize: 12.5 }}>
+                      No unresolved gaps found in Pass 1. Click{" "}
+                      <strong>Generate Tailored Bundle (Pass 2)</strong> below to synthesize PDFs.
+                    </div>
+                  ) : (
+                    qaAnswers.map((ans, idx) => (
+                      <div
+                        key={ans.question_id}
+                        className="panel"
+                        style={{ display: "flex", flexDirection: "column", gap: 8, flexShrink: 0 }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                            <span className="mono badge">{ans.question_id}</span>
+                            {ans.target_gap && <span className="badge">{ans.target_gap}</span>}
+                          </div>
+                          <span className="badge badge-amber">{ans.classification}</span>
+                        </div>
+                        <div style={{ fontSize: 13, fontWeight: 500 }}>{ans.question_text}</div>
+                        <textarea
+                          rows={3}
+                          disabled={ans.skipped}
+                          value={ans.answer_text}
+                          onChange={(e) => {
+                            const next = [...qaAnswers];
+                            next[idx] = { ...next[idx], answer_text: e.target.value };
+                            setQaAnswers(next);
+                          }}
+                          placeholder="Enter verified facts, tools, or metrics only..."
+                        />
+                        <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                          <label className="check-row">
+                            <input
+                              type="checkbox"
+                              checked={ans.skipped}
+                              onChange={(e) => {
+                                const next = [...qaAnswers];
+                                next[idx] = { ...next[idx], skipped: e.target.checked };
+                                setQaAnswers(next);
+                              }}
+                            />
+                            <span>Skip</span>
+                          </label>
+                          <label className="check-row">
+                            <input
+                              type="checkbox"
+                              disabled={ans.skipped}
+                              checked={ans.save_to_reference_vault}
+                              onChange={(e) => {
+                                const next = [...qaAnswers];
+                                next[idx] = { ...next[idx], save_to_reference_vault: e.target.checked };
+                                setQaAnswers(next);
+                              }}
+                            />
+                            <span>Save to Reference Vault</span>
+                          </label>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="qa-sticky-footer">
+                  <span className="mono muted" style={{ fontSize: 11.5 }}>
+                    {answeredCount} answered · {skippedCount} skipped · {remainingCount} remaining
+                  </span>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={running}
+                      onClick={() => {
+                        const allSkipped = qaAnswers.map((a) => ({ ...a, skipped: true }));
+                        setQaAnswers(allSkipped);
+                        handleQaSynthesize(allSkipped);
+                      }}
+                    >
+                      Skip All &amp; Generate Now
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={running}
+                      onClick={() => handleQaSynthesize()}
+                    >
+                      {running ? "Synthesizing..." : "Generate Tailored Bundle (Pass 2)"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
           {rightTab === "preview" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 10, height: "100%" }}>
               {!runResult ? (

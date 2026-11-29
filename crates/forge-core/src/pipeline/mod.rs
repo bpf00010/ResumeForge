@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chrono::Utc;
+use chrono::{Datelike, Local, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -12,12 +12,16 @@ use crate::llm::prompts::{
     SYSTEM_STYLE_RULES, build_auto_generate_prompt, build_qa_gap_analysis_prompt,
     build_repair_prompt, build_review_prompt,
 };
-use crate::llm::{CompletionRequest, LlmProvider, ModelSplit, complete_json};
+use crate::llm::tolerant::{
+    deserialize_lenient_string, deserialize_null_default, deserialize_string_or_vec,
+};
+use crate::llm::{CompletionRequest, LlmProvider, ModelSplit, complete_json_with_diagnostics};
 use crate::render::{RenderedPdf, render_cover_letter_pdf, render_resume_with_options};
 use crate::scoring::MatchScore;
 use crate::settings::{AppSettings, PdfRenderOptions};
 use crate::vault::{
-    GroundingContext, QaAnswerSource, ReferenceDoc, VaultStore, atomic_write, sanitize_filename,
+    GroundingContext, QaAnswerSource, ReferenceDoc, VaultStore, atomic_write, detect_placeholders,
+    sanitize_filename,
 };
 use crate::verify::entity_lock::{
     TailoredCoverLetterDraft, TailoredResumeDraft, VerifiedCoverLetter, VerifiedResume,
@@ -35,16 +39,21 @@ pub struct GenerationLlmPayload {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QaQuestion {
+    #[serde(default, deserialize_with = "deserialize_lenient_string")]
     pub id: String,
+    #[serde(default, deserialize_with = "deserialize_lenient_string")]
     pub question: String,
     /// Strict classification: FACT | ESTIMATE | UNKNOWN
+    #[serde(default, deserialize_with = "deserialize_lenient_string")]
     pub classification: String,
+    #[serde(default, deserialize_with = "deserialize_lenient_string")]
     pub target_gap: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QaGapAnalysisResult {
     pub before_score: MatchScore,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub questions: Vec<QaQuestion>,
 }
 
@@ -61,25 +70,37 @@ pub struct QaUserAnswer {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BulletDiagnostic {
+    #[serde(default, deserialize_with = "deserialize_lenient_string")]
     pub bullet_id: String,
+    #[serde(default, deserialize_with = "deserialize_lenient_string")]
     pub original_text: String,
+    #[serde(default, deserialize_with = "deserialize_lenient_string")]
     pub issue: String,
+    #[serde(default, deserialize_with = "deserialize_string_or_vec")]
     pub rewrite_options: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActionableFix {
+    #[serde(default, deserialize_with = "deserialize_lenient_string")]
     pub title: String,
+    #[serde(default, deserialize_with = "deserialize_lenient_string")]
     pub rationale: String,
+    #[serde(default, deserialize_with = "deserialize_lenient_string")]
     pub gap_question: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResumeReviewResult {
+    #[serde(default)]
     pub match_score: Option<MatchScore>,
+    #[serde(default, deserialize_with = "deserialize_lenient_string")]
     pub strength_summary: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub bullet_diagnostics: Vec<BulletDiagnostic>,
+    #[serde(default, deserialize_with = "deserialize_string_or_vec")]
     pub missing_requirements: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub top_5_fixes: Vec<ActionableFix>,
 }
 
@@ -225,7 +246,8 @@ pub async fn run_qa_gap_analysis_with_temp(
 ) -> Result<QaGapAnalysisResult> {
     let ctx = load_grounding_context(db, vault, selected_ref_ids, vec![])?;
     let user_prompt = build_qa_gap_analysis_prompt(&ctx, company, role, jd_text);
-    let mut parsed: QaGapAnalysisResult = complete_json(
+    let log_path = vault.paths().last_llm_error_log_path();
+    let mut parsed: QaGapAnalysisResult = complete_json_with_diagnostics(
         provider,
         &CompletionRequest {
             model: model_split.fast_or_primary().to_string(),
@@ -236,6 +258,9 @@ pub async fn run_qa_gap_analysis_with_temp(
             json_schema: None,
             schema_name: Some("qa_gap_analysis".into()),
         },
+        "mode_b_gap_analysis",
+        "{ before_score: { hard_skills (0-40), experience_relevance (0-30), impact_specificity (0-15), preferred_domain (0-15), total, matched_requirements, partial_matches, missing_requirements, verdict }, questions: [{ id, question, classification, target_gap }] }",
+        Some(&log_path),
     )
     .await?;
     parsed.before_score = parsed.before_score.normalize_and_validate()?;
@@ -363,7 +388,8 @@ pub async fn run_resume_review_with_temp(
 ) -> Result<ResumeReviewResult> {
     let ctx = load_grounding_context(db, vault, selected_ref_ids, vec![])?;
     let user_prompt = build_review_prompt(&ctx, company, role, jd_text);
-    let mut review: ResumeReviewResult = complete_json(
+    let log_path = vault.paths().last_llm_error_log_path();
+    let mut review: ResumeReviewResult = complete_json_with_diagnostics(
         provider,
         &CompletionRequest {
             model: model_split.fast_or_primary().to_string(),
@@ -374,6 +400,9 @@ pub async fn run_resume_review_with_temp(
             json_schema: None,
             schema_name: Some("resume_review".into()),
         },
+        "mode_c_resume_review",
+        "{ match_score: MatchScore|null, strength_summary, bullet_diagnostics: [{ bullet_id, original_text, issue, rewrite_options }], missing_requirements, top_5_fixes: [{ title, rationale, gap_question }] }",
+        Some(&log_path),
     )
     .await?;
     if let Some(score) = review.match_score.take() {
@@ -381,7 +410,7 @@ pub async fn run_resume_review_with_temp(
     }
 
     // Persist Mode C review run to SQLite + History folder
-    let today_str = Utc::now().format("%Y-%m-%d").to_string();
+    let today_str = Local::now().format("%Y-%m-%d").to_string();
     let comp = company
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -455,7 +484,16 @@ async fn execute_grounded_generation(
     req: GenerationRequest<'_>,
     opts: &GenerationOptions,
 ) -> Result<TailoredBundleResult> {
-    let initial_payload: GenerationLlmPayload = complete_json(
+    let placeholders = detect_placeholders(&ctx.master_resume);
+    if !placeholders.is_empty() && !req.manual_override {
+        return Err(ForgeError::Validation(format!(
+            "Master Resume Vault contains unresolved placeholder entries ({}). Open Vault -> Replace / Re-Import Resume with AI before generating.",
+            placeholders.join("; ")
+        )));
+    }
+
+    let log_path = vault.paths().last_llm_error_log_path();
+    let initial_payload: GenerationLlmPayload = complete_json_with_diagnostics(
         provider,
         &CompletionRequest {
             model: req.model_split.primary_model.clone(),
@@ -466,10 +504,15 @@ async fn execute_grounded_generation(
             json_schema: None,
             schema_name: Some("tailored_application".into()),
         },
+        &format!("mode_{mode}_tailored_application"),
+        "{ before_score: MatchScore, after_score: MatchScore, resume: TailoredResumeDraft, cover_letter: TailoredCoverLetterDraft }",
+        Some(&log_path),
     )
     .await?;
 
-    let today_str = Utc::now().format("%Y-%m-%d").to_string();
+    let local_now = Local::now();
+    let today_str = local_now.format("%Y-%m-%d").to_string();
+    let cover_letter_date = format!("{} {}, {}", local_now.format("%B"), local_now.day(), local_now.year());
     let mut payload = initial_payload;
     let mut verified = verify_and_assemble(
         ctx,
@@ -477,7 +520,7 @@ async fn execute_grounded_generation(
         &payload.cover_letter,
         req.company,
         req.role,
-        &today_str,
+        &cover_letter_date,
         req.voice_config,
     );
 
@@ -487,7 +530,7 @@ async fn execute_grounded_generation(
         attempts += 1;
         let prev_json = serde_json::to_string_pretty(&payload)?;
         let repair_prompt = build_repair_prompt(&prev_json, &verified.report);
-        if let Ok(repaired_payload) = complete_json::<GenerationLlmPayload>(
+        if let Ok(repaired_payload) = complete_json_with_diagnostics::<GenerationLlmPayload>(
             provider,
             &CompletionRequest {
                 model: req.model_split.primary_model.clone(),
@@ -498,6 +541,9 @@ async fn execute_grounded_generation(
                 json_schema: None,
                 schema_name: Some("tailored_application_repair".into()),
             },
+            &format!("mode_{mode}_repair"),
+            "{ before_score: MatchScore, after_score: MatchScore, resume: TailoredResumeDraft, cover_letter: TailoredCoverLetterDraft }",
+            Some(&log_path),
         )
         .await
         {
@@ -508,7 +554,7 @@ async fn execute_grounded_generation(
                 &payload.cover_letter,
                 req.company,
                 req.role,
-                &today_str,
+                &cover_letter_date,
                 req.voice_config,
             );
         }

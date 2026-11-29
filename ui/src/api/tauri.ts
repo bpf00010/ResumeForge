@@ -214,3 +214,5 @@ export const openOutputFolder = (path: string) => invoke<void>("open_output_fold
 export const openFolder = (path: string) => invoke<void>("open_folder", { path });
 export const openFileInSystem = (path: string) => invoke<void>("open_file_in_system", { path });
 export const copyToClipboard = (text: string) => invoke<void>("copy_to_clipboard", { text });
+export const getLastLlmErrorLog = () => invoke<string | null>("get_last_llm_error_log");
+export const openLastLlmErrorLog = () => invoke<void>("open_last_llm_error_log");

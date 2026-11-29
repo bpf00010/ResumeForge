@@ -1,7 +1,11 @@
+use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
+use tauri::State;
+
 use crate::error::{AppError, AppResult};
+use crate::state::AppState;
 
 #[tauri::command]
 pub async fn open_output_folder(path: String) -> AppResult<()> {
@@ -94,4 +98,20 @@ pub async fn copy_to_clipboard(text: String) -> AppResult<()> {
         let _ = child.wait();
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn get_last_llm_error_log(state: State<'_, AppState>) -> AppResult<Option<String>> {
+    let path = state.paths.last_llm_error_log_path();
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let content = fs::read_to_string(&path).map_err(AppError::Io)?;
+    Ok(Some(content))
+}
+
+#[tauri::command]
+pub async fn open_last_llm_error_log(state: State<'_, AppState>) -> AppResult<()> {
+    let path = state.paths.last_llm_error_log_path();
+    open_file_in_system(path.to_string_lossy().to_string()).await
 }

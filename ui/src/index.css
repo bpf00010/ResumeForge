@@ -189,14 +189,19 @@ body,
 
 .split-workbench {
   flex: 1;
+  height: 100%;
   min-height: 0;
+  overflow: hidden;
   display: grid;
   grid-template-columns: 420px 1fr;
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .pane-left {
   border-right: 1px solid var(--border);
   background: var(--surface);
+  height: 100%;
+  min-height: 0;
   overflow-y: auto;
   padding: 12px 14px;
   display: flex;
@@ -208,6 +213,7 @@ body,
   background: var(--bg);
   display: flex;
   flex-direction: column;
+  height: 100%;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -252,6 +258,38 @@ body,
   min-height: 0;
   overflow-y: auto;
   padding: 12px 14px;
+}
+
+.qa-tab-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 10px;
+}
+
+.qa-tab-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+}
+
+.qa-sticky-footer {
+  flex-shrink: 0;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 10px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .field-group {
@@ -465,6 +503,8 @@ textarea:focus {
 }
 
 .scroll-y {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   height: 100%;
   padding: 14px 16px;

@@ -14,6 +14,7 @@ import type {
   VaultClarificationAnswer,
   VaultExtractionDraft,
 } from "../api/types";
+import { ErrorBanner } from "./ErrorBanner";
 import { ModelCombobox } from "./ModelCombobox";
 
 interface VaultImportWizardProps {
@@ -21,6 +22,8 @@ interface VaultImportWizardProps {
   scanResult: EnvironmentScanResult | null;
   defaultProvider: ProviderId;
   hasExistingVault: boolean;
+  hasPlaceholders?: boolean;
+  forceReplaceMode?: boolean;
   onCompleted: () => Promise<void>;
   onCancel: () => void;
   onStatus: (busy: boolean, text: string) => void;
@@ -31,6 +34,8 @@ export function VaultImportWizard({
   scanResult,
   defaultProvider,
   hasExistingVault,
+  hasPlaceholders = false,
+  forceReplaceMode = false,
   onCompleted,
   onCancel,
   onStatus,
@@ -43,7 +48,9 @@ export function VaultImportWizard({
   const [selectedFilePath, setSelectedFilePath] = useState("");
   const [pastedText, setPastedText] = useState("");
   const [extraNotes, setExtraNotes] = useState("");
-  const [mergeWithExisting, setMergeWithExisting] = useState(hasExistingVault);
+  const [mergeWithExisting, setMergeWithExisting] = useState(
+    hasExistingVault && !hasPlaceholders && !forceReplaceMode,
+  );
 
   const [draft, setDraft] = useState<VaultExtractionDraft | null>(null);
   const [answers, setAnswers] = useState<VaultClarificationAnswer[]>([]);
@@ -162,7 +169,7 @@ export function VaultImportWizard({
         </button>
       </div>
 
-      {errorMsg && <div className="alert-red mono">{errorMsg}</div>}
+      {errorMsg && <ErrorBanner message={errorMsg} />}
 
       {step === 1 && (
         <>
@@ -230,14 +237,25 @@ export function VaultImportWizard({
           </div>
 
           {hasExistingVault && (
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={mergeWithExisting}
-                onChange={(e) => setMergeWithExisting(e.target.checked)}
-              />
-              <span>Merge into existing Vault entries instead of replacing</span>
-            </label>
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <label className="label">Save Mode (writes directly to master_resume.yaml)</label>
+              <div className="segmented">
+                <button
+                  type="button"
+                  className={!mergeWithExisting ? "active" : ""}
+                  onClick={() => setMergeWithExisting(false)}
+                >
+                  Replace Vault Cleanly (Wipes Placeholders)
+                </button>
+                <button
+                  type="button"
+                  className={mergeWithExisting ? "active" : ""}
+                  onClick={() => setMergeWithExisting(true)}
+                >
+                  Merge Into Existing Vault
+                </button>
+              </div>
+            </div>
           )}
 
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>

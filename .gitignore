@@ -29,8 +29,8 @@ _references/
 .env.*
 master_resume.yaml
 user_bio.md
-vault/
-history/
+/vault/
+/history/
 
 # OS & IDE files
 .DS_Store

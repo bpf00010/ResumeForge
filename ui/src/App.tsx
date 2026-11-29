@@ -102,6 +102,7 @@ export function App() {
 
   const [vault, setVault] = useState<VaultSnapshot | null>(null);
   const [openAiWizardNonce, setOpenAiWizardNonce] = useState(0);
+  const [aiWizardReplaceMode, setAiWizardReplaceMode] = useState(false);
   const [reopenSeed, setReopenSeed] = useState<ReopenSeed | null>(null);
 
   const [appVersion, setAppVersion] = useState("");
@@ -165,6 +166,9 @@ export function App() {
     let unlisten: (() => void) | undefined;
     listenProgress((payload) => {
       setStatusText(payload.detail);
+      if (payload.stage === "ready_qa" || payload.stage === "done") {
+        setBusy(false);
+      }
     }).then((fn) => {
       unlisten = fn;
     });
@@ -294,7 +298,7 @@ export function App() {
           </div>
         </header>
 
-        <main style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+        <main style={{ flex: 1, minHeight: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
           {nav === "workspace" && (
             <WorkspaceView
               settings={settingsState.settings}
@@ -303,10 +307,12 @@ export function App() {
               onSelectProvider={handleSelectWorkspaceProvider}
               autoSelectedNote={autoSelectedNote}
               vaultEmpty={vault?.is_empty ?? false}
+              vaultPlaceholders={vault?.placeholder_warnings ?? []}
               reopenSeed={reopenSeed}
               referenceDocs={vault?.reference_docs ?? []}
               onVaultRefresh={refreshVault}
               onStartAiVaultWizard={() => {
+                setAiWizardReplaceMode(true);
                 setOpenAiWizardNonce((n) => n + 1);
                 setNav("vault");
               }}
@@ -321,6 +327,7 @@ export function App() {
               scanResult={scanResult}
               activeProvider={workspaceProvider}
               openAiWizardNonce={openAiWizardNonce}
+              aiWizardDefaultReplace={aiWizardReplaceMode}
               onRefresh={refreshVault}
               onStatus={handleStatus}
             />

@@ -1,15 +1,62 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::llm::tolerant::{
+    FlexibleBullet, deserialize_lenient_string, deserialize_null_default, deserialize_opt_string,
+    deserialize_string_or_vec,
+};
 
 /// A piece of generated text paired with mandatory source provenance IDs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Accepts either `{ "text": "...", "source_ids": [...] }` or a plain string (with empty `source_ids`,
+/// caught by Layer 2 Source Provenance / Layer 5 Auto-Repair rather than crashing JSON parsing).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GroundedText {
     pub text: String,
     #[serde(default)]
     pub source_ids: Vec<String>,
 }
 
+impl<'de> Deserialize<'de> for GroundedText {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Obj {
+            #[serde(
+                default,
+                alias = "content",
+                alias = "summary",
+                alias = "paragraph",
+                deserialize_with = "deserialize_lenient_string"
+            )]
+            text: String,
+            #[serde(default, deserialize_with = "deserialize_string_or_vec")]
+            source_ids: Vec<String>,
+        }
+
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Helper {
+            Plain(String),
+            Obj(Obj),
+        }
+
+        match Helper::deserialize(deserializer)? {
+            Helper::Plain(s) => Ok(Self {
+                text: s.trim().to_string(),
+                source_ids: Vec::new(),
+            }),
+            Helper::Obj(o) => Ok(Self {
+                text: o.text,
+                source_ids: o.source_ids,
+            }),
+        }
+    }
+}
+
 /// Tailored bullet emitted by LLM.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Accepts plain string OR `{ "text"|"bullet"|"content"|"description": "...", "source_ids", "primary_source_id" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DraftBullet {
     pub text: String,
     #[serde(default)]
@@ -18,89 +65,142 @@ pub struct DraftBullet {
     pub primary_source_id: Option<String>,
 }
 
+impl<'de> Deserialize<'de> for DraftBullet {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let fb = FlexibleBullet::deserialize(deserializer)?;
+        let meta = fb.into_text_and_meta();
+        Ok(Self {
+            text: meta.text,
+            source_ids: meta.source_ids,
+            primary_source_id: meta.primary_source_id,
+        })
+    }
+}
+
 /// Experience selection emitted by LLM. Authoritative employer/title/dates come ONLY from Vault.
 /// Optional override fields exist solely to detect and reject LLM entity tampering in Layer 1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DraftExperienceSelection {
+    #[serde(default, alias = "id", deserialize_with = "deserialize_lenient_string")]
     pub exp_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
     pub company_override: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
     pub title_override: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
     pub start_date_override: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
     pub end_date_override: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub bullets: Vec<DraftBullet>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DraftProjectSelection {
+    #[serde(default, alias = "id", deserialize_with = "deserialize_lenient_string")]
     pub proj_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
     pub name_override: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "tech_stack", deserialize_with = "deserialize_string_or_vec")]
     pub technologies: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub bullets: Vec<DraftBullet>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DraftEducationRef {
+    #[serde(default, alias = "id", deserialize_with = "deserialize_lenient_string")]
     pub edu_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
     pub institution_override: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
     pub degree_override: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
     pub end_date_override: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DraftCertRef {
+    #[serde(default, alias = "id", deserialize_with = "deserialize_lenient_string")]
     pub cert_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
     pub name_override: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DraftSkillItem {
     pub name: String,
     #[serde(default)]
     pub source_ids: Vec<String>,
 }
 
+impl<'de> Deserialize<'de> for DraftSkillItem {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Obj {
+            #[serde(default, alias = "skill", alias = "text", deserialize_with = "deserialize_lenient_string")]
+            name: String,
+            #[serde(default, deserialize_with = "deserialize_string_or_vec")]
+            source_ids: Vec<String>,
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Helper {
+            Plain(String),
+            Obj(Obj),
+        }
+        match Helper::deserialize(deserializer)? {
+            Helper::Plain(s) => Ok(Self {
+                name: s.trim().to_string(),
+                source_ids: Vec::new(),
+            }),
+            Helper::Obj(o) => Ok(Self {
+                name: o.name,
+                source_ids: o.source_ids,
+            }),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DraftSkillCategory {
+    #[serde(default, alias = "name", alias = "group", deserialize_with = "deserialize_lenient_string")]
     pub category: String,
-    #[serde(default)]
+    #[serde(default, alias = "skills", deserialize_with = "deserialize_null_default")]
     pub items: Vec<DraftSkillItem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TailoredResumeDraft {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
     pub headline: Option<String>,
     #[serde(default)]
     pub summary: Option<GroundedText>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub experience: Vec<DraftExperienceSelection>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub projects: Vec<DraftProjectSelection>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub education: Vec<DraftEducationRef>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub certifications: Vec<DraftCertRef>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub skills: Vec<DraftSkillCategory>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TailoredCoverLetterDraft {
+    #[serde(default, deserialize_with = "deserialize_lenient_string")]
     pub greeting: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub paragraphs: Vec<GroundedText>,
+    #[serde(default, deserialize_with = "deserialize_lenient_string")]
     pub signoff: String,
 }
 

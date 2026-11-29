@@ -52,6 +52,8 @@ pub fn run() {
             commands::system::open_folder,
             commands::system::open_file_in_system,
             commands::system::copy_to_clipboard,
+            commands::system::get_last_llm_error_log,
+            commands::system::open_last_llm_error_log,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ResumeForge Tauri application");

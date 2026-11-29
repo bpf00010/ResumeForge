@@ -1,6 +1,9 @@
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 use crate::error::{ForgeError, Result};
+use crate::llm::tolerant::{
+    deserialize_flexible_u8, deserialize_lenient_string, deserialize_string_or_vec,
+};
 
 /// Maximum points per rubric dimension.
 pub const MAX_HARD_SKILLS: u8 = 40;
@@ -12,36 +15,28 @@ pub const MAX_PREFERRED_DOMAIN: u8 = 15;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatchScore {
     /// Explicit coverage of required technical stack, tools, and certifications (0-40).
+    #[serde(deserialize_with = "deserialize_flexible_u8")]
     pub hard_skills: u8,
     /// Alignment of roles, projects, and responsibilities with JD duties (0-30).
+    #[serde(deserialize_with = "deserialize_flexible_u8")]
     pub experience_relevance: u8,
     /// Verified metrics, scope, and concrete technical outcomes (0-15).
+    #[serde(deserialize_with = "deserialize_flexible_u8")]
     pub impact_specificity: u8,
     /// Nice-to-have tools, environment fit, and terminology overlap (0-15).
+    #[serde(deserialize_with = "deserialize_flexible_u8")]
     pub preferred_domain: u8,
     /// Enforced sum: `hard_skills + experience_relevance + impact_specificity + preferred_domain`.
-    #[serde(default, deserialize_with = "deserialize_clamped_u8")]
+    #[serde(default, deserialize_with = "deserialize_flexible_u8")]
     pub total: u8,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_string_or_vec")]
     pub matched_requirements: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_string_or_vec")]
     pub partial_matches: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_string_or_vec")]
     pub missing_requirements: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_lenient_string")]
     pub verdict: String,
-}
-
-fn deserialize_clamped_u8<'de, D>(deserializer: D) -> std::result::Result<u8, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let val = serde_json::Value::deserialize(deserializer)?;
-    let n = val
-        .as_u64()
-        .or_else(|| val.as_f64().map(|f| f.max(0.0).round() as u64))
-        .unwrap_or(0);
-    Ok(n.min(u8::MAX as u64) as u8)
 }
 
 impl MatchScore {

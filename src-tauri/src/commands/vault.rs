@@ -6,13 +6,14 @@ use chrono::Utc;
 use forge_core::llm::ProviderKind;
 use forge_core::render::compile_sample_resume_pdf;
 use forge_core::vault::ai_import::{
-    VaultClarificationAnswer, VaultExtractionDraft, extract_vault_with_llm,
-    finalize_vault_with_llm,
+    VaultClarificationAnswer, VaultExtractionDraft, extract_vault_with_llm_and_log,
+    finalize_vault_with_llm_and_log,
 };
 use forge_core::vault::backup::{BackupSummary, export_vault_backup, import_vault_backup};
 use forge_core::vault::import::{extract_text_from_file, parse_draft_master_resume};
 use forge_core::vault::{
-    MasterResume, ReferenceDoc, UserBio, assign_canonical_ids, sanitize_filename,
+    MasterResume, ReferenceDoc, UserBio, assign_canonical_ids, detect_placeholders,
+    sanitize_filename,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -27,6 +28,7 @@ pub struct VaultSnapshot {
     pub is_empty: bool,
     pub master_resume: MasterResume,
     pub master_resume_yaml: String,
+    pub placeholder_warnings: Vec<String>,
     pub user_bio: UserBio,
     pub reference_docs: Vec<ReferenceDoc>,
     pub vault_dir: String,
@@ -55,12 +57,13 @@ pub async fn vault_get_state(state: State<'_, AppState>) -> AppResult<VaultSnaps
     let settings = state.load_settings()?;
     let vault = state.active_vault(&settings)?;
     let is_empty = vault.is_vault_empty();
-    let (master_resume, master_resume_yaml) = if is_empty {
-        (MasterResume::default(), String::new())
+    let (master_resume, master_resume_yaml, placeholder_warnings) = if is_empty {
+        (MasterResume::default(), String::new(), Vec::new())
     } else {
         let mr = vault.load_master_resume()?;
         let yaml = mr.to_yaml_string()?;
-        (mr, yaml)
+        let warnings = detect_placeholders(&mr);
+        (mr, yaml, warnings)
     };
     let user_bio = vault.load_user_bio()?;
     let reference_docs = state.db.list_reference_docs()?;
@@ -68,6 +71,7 @@ pub async fn vault_get_state(state: State<'_, AppState>) -> AppResult<VaultSnaps
         is_empty,
         master_resume,
         master_resume_yaml,
+        placeholder_warnings,
         user_bio,
         reference_docs,
         vault_dir: vault.paths().vault_dir.to_string_lossy().to_string(),
@@ -152,12 +156,14 @@ pub async fn vault_ai_extract(
 
     let kind = ProviderKind::parse(&input.provider)?;
     let provider = state.build_provider(kind, None)?;
-    Ok(extract_vault_with_llm(
+    let log_path = state.paths.last_llm_error_log_path();
+    Ok(extract_vault_with_llm_and_log(
         provider.as_ref(),
         input.model.trim(),
         &raw,
         input.extra_notes.as_deref(),
         existing.as_ref(),
+        Some(&log_path),
     )
     .await?)
 }
@@ -171,13 +177,15 @@ pub async fn vault_ai_finalize(
     let vault = state.active_vault(&settings)?;
     let kind = ProviderKind::parse(&input.provider)?;
     let provider = state.build_provider(kind, None)?;
+    let log_path = state.paths.last_llm_error_log_path();
 
-    let (final_resume, final_bio) = finalize_vault_with_llm(
+    let (final_resume, final_bio) = finalize_vault_with_llm_and_log(
         provider.as_ref(),
         input.model.trim(),
         input.draft_resume,
         input.draft_bio_markdown,
         &input.answers,
+        Some(&log_path),
     )
     .await?;
 

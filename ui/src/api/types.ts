@@ -166,6 +166,7 @@ export interface VaultSnapshot {
   is_empty: boolean;
   master_resume: MasterResume;
   master_resume_yaml: string;
+  placeholder_warnings?: string[];
   user_bio: UserBio;
   reference_docs: ReferenceDoc[];
   vault_dir: string;

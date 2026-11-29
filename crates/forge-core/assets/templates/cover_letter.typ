@@ -3,7 +3,7 @@
 #let data = json("/cover_letter.json")
 
 #let opt(d, k) = if type(d) == dictionary and k in d { d.at(k) } else { none }
-#let nz(s) = if s == none or type(s) != str or s == "" { none } else { s }
+#let nz(s) = if s == none or type(s) != str or s == "" { none } else { str(s) }
 #let items(d, k) = {
   let v = opt(d, k)
   if v != none and type(v) == array { v } else { () }
@@ -50,8 +50,9 @@
 }
 
 #for para in items(data, "paragraphs") {
-  if nz(para) != none {
-    [#para]
+  let p = nz(para)
+  if p != none {
+    [#str(p)]
     parbreak()
   }
 }

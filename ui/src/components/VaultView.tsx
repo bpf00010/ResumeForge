@@ -21,6 +21,7 @@ import type {
   SamplePdfPreviewResult,
   VaultSnapshot,
 } from "../api/types";
+import { ErrorBanner } from "./ErrorBanner";
 import { OnboardingBar } from "./OnboardingBar";
 import { VaultImportWizard } from "./VaultImportWizard";
 
@@ -32,6 +33,7 @@ interface VaultViewProps {
   scanResult: EnvironmentScanResult | null;
   activeProvider: ProviderId;
   openAiWizardNonce: number;
+  aiWizardDefaultReplace?: boolean;
   onRefresh: () => Promise<void>;
   onStatus: (busy: boolean, text: string) => void;
 }
@@ -88,6 +90,7 @@ export function VaultView({
   scanResult,
   activeProvider,
   openAiWizardNonce,
+  aiWizardDefaultReplace = false,
   onRefresh,
   onStatus,
 }: VaultViewProps) {
@@ -98,6 +101,7 @@ export function VaultView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [showAiWizard, setShowAiWizard] = useState(false);
+  const [wizardReplaceMode, setWizardReplaceMode] = useState(aiWizardDefaultReplace);
   const [pdfPreview, setPdfPreview] = useState<SamplePdfPreviewResult | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
 
@@ -117,9 +121,10 @@ export function VaultView({
   useEffect(() => {
     if (openAiWizardNonce > 0) {
       setTab("structured");
+      setWizardReplaceMode(aiWizardDefaultReplace);
       setShowAiWizard(true);
     }
-  }, [openAiWizardNonce]);
+  }, [openAiWizardNonce, aiWizardDefaultReplace]);
 
   const previewPdfUrl = useMemo(() => {
     if (!pdfPreview?.pdf_base64) return null;
@@ -231,7 +236,7 @@ export function VaultView({
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }} onKeyDown={handleKeyDown}>
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", flex: 1, minHeight: 0, overflow: "hidden" }} onKeyDown={handleKeyDown}>
       <div className="tab-strip" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
         <div style={{ display: "flex", gap: 2 }}>
           <button
@@ -268,12 +273,14 @@ export function VaultView({
           <button
             type="button"
             className="btn btn-sm"
+            style={{ borderColor: "var(--accent)", color: "var(--accent)" }}
             onClick={() => {
               setTab("structured");
+              setWizardReplaceMode(true);
               setShowAiWizard((v) => !v);
             }}
           >
-            {showAiWizard ? "Hide AI Wizard" : "Import / Update with AI"}
+            {showAiWizard ? "Hide AI Wizard" : "Replace / Re-Import Resume with AI"}
           </button>
           <button
             type="button"
@@ -318,12 +325,34 @@ export function VaultView({
             />
           )}
 
+          {(vault.placeholder_warnings?.length ?? 0) > 0 && !showAiWizard && (
+            <div className="alert-red" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+              <div style={{ fontSize: 12 }}>
+                <strong>Broken importer placeholders detected in Vault:</strong>{" "}
+                <span className="mono">{vault.placeholder_warnings!.slice(0, 3).join("; ")}</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  setTab("structured");
+                  setWizardReplaceMode(true);
+                  setShowAiWizard(true);
+                }}
+              >
+                Replace / Re-Import Resume with AI
+              </button>
+            </div>
+          )}
+
           {showAiWizard && (
             <VaultImportWizard
               settings={settings}
               scanResult={scanResult}
               defaultProvider={activeProvider}
               hasExistingVault={!vault.is_empty}
+              hasPlaceholders={(vault.placeholder_warnings?.length ?? 0) > 0}
+              forceReplaceMode={wizardReplaceMode}
               onCompleted={async () => {
                 await onRefresh();
                 setShowAiWizard(false);
@@ -334,7 +363,7 @@ export function VaultView({
             />
           )}
 
-          {errorMsg && <div className="alert-red mono">{errorMsg}</div>}
+          {errorMsg && <ErrorBanner message={errorMsg} />}
 
           {/* TAB 1: STRUCTURED VAULT */}
           {tab === "structured" && (

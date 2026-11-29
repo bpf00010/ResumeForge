@@ -49,6 +49,11 @@ pub fn build_auto_generate_prompt(
 ) -> String {
     format!(
         "{}\n\n=== TARGET ROLE ===\nCompany: {}\nRole: {}\nJob Description:\n{}\n\n\
+        === 1-PAGE RESUME BUDGET & FORMATTING RULES ===\n\
+        - Strict 1 US Letter page budget: NEVER dump 10+ bullets into one role.\n\
+        - For a single primary role, select at most 5-7 highest-impact bullets aligned to the JD; for multiple roles/projects, budget proportionally (3-5 bullets on primary role, 2-3 on secondary roles/projects, ~10-12 total bullets max).\n\
+        - Keep `summary` to 2-3 concise lines.\n\
+        - Write plain literal UTF-8 strings (`$200k+`, `C#`, `100%`, `N10-009`) — NEVER escape `$`, `#`, `%` with backslashes like `\\$`.\n\n\
         Return a single JSON object with keys:\n\
         - `before_score`: {{ hard_skills (0-40), experience_relevance (0-30), impact_specificity (0-15), preferred_domain (0-15), total, matched_requirements, partial_matches, missing_requirements, verdict }}\n\
         - `after_score`: same structure reflecting the tailored resume\n\

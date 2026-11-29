@@ -24,6 +24,7 @@ import type {
   ProviderProfile,
   SamplePdfPreviewResult,
 } from "../api/types";
+import { ErrorBanner } from "./ErrorBanner";
 import { ModelCombobox } from "./ModelCombobox";
 
 type SettingsTab = "providers" | "guardrails" | "pdf" | "storage";
@@ -275,7 +276,7 @@ export function SettingsView({
   }, [scanResult]);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }} onKeyDown={handleKeyDown}>
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", flex: 1, minHeight: 0, overflow: "hidden" }} onKeyDown={handleKeyDown}>
       <div className="tab-strip" style={{ justifyContent: "space-between" }}>
         <div style={{ display: "flex", gap: 2 }}>
           <button
@@ -318,7 +319,7 @@ export function SettingsView({
       </div>
 
       <div className="scroll-y" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        {errorMsg && <div className="alert-red mono">{errorMsg}</div>}
+        {errorMsg && <ErrorBanner message={errorMsg} />}
 
         {/* TAB 1: PROVIDERS & AUTO-DETECT */}
         {tab === "providers" && (
